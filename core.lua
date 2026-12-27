@@ -1,4 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.3
+-- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.4
+-- v9.4: renomeado para BAGOMEUS + cor padrão rosa shock (#FC0FC0)
 -- v9.3: plano de fundo do painel (imagem por ID, link ou arquivo) — aba Ferramentas > PLANO DE FUNDO
 -- v9.3.2: imagem fixa padrão (ID 131647861797211) carregada ao iniciar
 -- v9.3.1: confirma que a imagem carregou de verdade, converte ID de Decal em ID de imagem, mostra o erro real
@@ -68,7 +69,7 @@ getgenv().TC_DESTRUCT = destruct
 -- ── CFG ──────────────────────────────────────────────────────
 local cfg = {
     ui_theme      = Color3.fromRGB(10,10,10),
-    ui_accent     = Color3.fromRGB(180,20,20),
+    ui_accent     = Color3.fromRGB(252,15,192),   -- rosa shock
     ui_text       = Color3.fromRGB(230,230,230),
     ui_sub        = Color3.fromRGB(120,120,120),
     esp_enabled   = false,
@@ -149,7 +150,7 @@ local cfg = {
 }
 
 -- ── TEMA ─────────────────────────────────────────────────────
-local THEME_FILE = "tc_theme.txt"
+local THEME_FILE = "bagomeus_theme.txt"   -- (arquivo novo: não herda o vermelho antigo)
 pcall(function()
     if isfile and readfile and isfile(THEME_FILE) then
         local r, g, b = readfile(THEME_FILE):match("(%d+),(%d+),(%d+)")
@@ -1047,7 +1048,7 @@ reg(mi("UIStroke", {
 
 mi("TextLabel", {
     Size=UDim2.new(0,250,0,22), Position=UDim2.new(0,72,0,8),
-    BackgroundTransparency=1, Text="TONY COUNTRY",
+    BackgroundTransparency=1, Text="BAGOMEUS",
     TextColor3=Color3.new(1,1,1), TextSize=16, Font=Enum.Font.GothamBold,
     TextXAlignment=Enum.TextXAlignment.Left,
 }, header)
@@ -2052,7 +2053,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v9.3")
+    info_row(p, "Versão GUI", "v9.4")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
@@ -2688,7 +2689,7 @@ do
 
     sec(p, "PERSONALIZAÇÃO")
 
-    local default_accent = Color3.fromRGB(180,20,20)
+    local default_accent = Color3.fromRGB(252,15,192)
     local V_MIN = 0.25
     local hh, ss, vv = Color3.toHSV(cfg.ui_accent)
     vv = math.max(vv, V_MIN)
@@ -2747,7 +2748,7 @@ do
         function(t_) vv = V_MIN + (1-V_MIN)*t_; push() end)
 
     local presets = {
-        Color3.fromRGB(180,20,20),   Color3.fromRGB(235,120,30), Color3.fromRGB(60,190,90),
+        Color3.fromRGB(252,15,192),   Color3.fromRGB(235,120,30), Color3.fromRGB(60,190,90),
         Color3.fromRGB(40,190,210),  Color3.fromRGB(60,110,230), Color3.fromRGB(140,70,220),
         Color3.fromRGB(230,70,160),
     }
@@ -3150,7 +3151,7 @@ local function set_gui(state)
 end
 
 -- v9.2: RELOAD completo — fecha o painel, destrói tudo (destruct) e executa o script de novo.
--- precisa do código-fonte: getgenv().TC_RELOAD_SRC (string) OU o arquivo "tc_core.lua" na pasta
+-- precisa do código-fonte: getgenv().TC_RELOAD_SRC (string) OU o arquivo "bagomeus_core.lua" (ou "tc_core.lua") na pasta
 -- workspace do executor. o fonte é compilado ANTES de destruir; se falhar, o painel não é tocado.
 -- sem fonte disponível, cai num reload suave (fecha/reabre sem re-executar).
 reload_hook = function()
@@ -3160,8 +3161,11 @@ reload_hook = function()
     if type(src) ~= "string" or #src < 100 then
         src = nil
         pcall(function()
-            if isfile and readfile and isfile("tc_core.lua") then
-                src = readfile("tc_core.lua")
+            for _, fname in ipairs({"bagomeus_core.lua", "tc_core.lua"}) do
+                if isfile and readfile and isfile(fname) then
+                    src = readfile(fname)
+                    break
+                end
             end
         end)
     end
@@ -3179,7 +3183,7 @@ reload_hook = function()
             pcall(getgenv().TC_DESTRUCT)   -- limpa conexões, drawings, guis, chams
             task.wait(0.2)
             local ok, err = pcall(fn)      -- carrega de novo (welcome + painel)
-            if not ok then warn("[tony-country] reload falhou: "..tostring(err)) end
+            if not ok then warn("[bagomeus] reload falhou: "..tostring(err)) end
         end)
         return
     end
