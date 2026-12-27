@@ -1,10 +1,11 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.0
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.1
 -- v8.3: chams_maintain detecta morte universal + re-apply no respawn + loop 0.15s
 -- v8.6: Inventory Viewer — aba Inventário (itens, ícone, equipado, quantidade, expandir/recolher, ordem por distância)
 -- v8.7: Radar Player (aba Radar) + toggles duplicados agora sincronizam entre abas
 -- v8.8: Tecla dedicada de liga/desliga do aimbot (sem abrir painel) — multi-select, configurável
 -- v8.9: Fix sincronização visual do aim_toggle + indicador ON/OFF na tela ao pressionar
 -- v9.0: FOV circle em 4 arcos com gradiente (estilo split) + ESP box em cantos (corner brackets)
+-- v9.1: box em cantos com cor dinâmica — modo HP (verde→vermelho), gradiente fixo topo→baixo, ou sólida
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -75,6 +76,10 @@ local cfg = {
     esp_max_dist  = 500,
     esp_box_style = "corner",   -- v9.0: "full" (quadrado contínuo) | "corner" (cantos como na imagem)
     esp_corner_len_ratio = 0.28,-- v9.0: tamanho de cada "L" do canto, proporção da menor dimensão da box
+    -- v9.1: cor da box em cantos
+    esp_corner_color_mode = "hp",  -- "solid" (esp_color sólido) | "gradient" (topo→baixo fixo) | "hp" (verde→vermelho dinâmico)
+    esp_corner_color_top    = Color3.fromRGB(70,220,120),
+    esp_corner_color_bottom = Color3.fromRGB(220,30,30),
     teamcheck     = false,
     aim_enabled   = false,
     aim_fov       = 120,
@@ -456,17 +461,38 @@ local function update_esp()
             local len = math.max(bw, bh) * cfg.esp_corner_len_ratio
             len = math.min(len, bw/2, bh/2)
             local x0, y0, x1, y1 = bx, by, bx+bw, by+bh
+            -- v9.1: cor por canto — topo (índices 1,2,3,4) e baixo (5,6,7,8)
+            -- "solid": uma cor só. "gradient": cor_top no topo, cor_bottom embaixo.
+            -- "hp": verde cheio -> vermelho vazio, lido do mesmo resolve_hp do health bar.
+            local c_top, c_bot
+            if cfg.esp_corner_color_mode == "hp" then
+                local r = resolve_hp(pl, char, hum)
+                if r == nil then
+                    c_top, c_bot = Color3.fromRGB(130,130,130), Color3.fromRGB(130,130,130)
+                else
+                    local hp_c = Color3.fromRGB(
+                        math.floor(50  + 170 * (1 - r) + 0.5),
+                        math.floor(220 * r              + 0.5),
+                        50)
+                    c_top, c_bot = hp_c, hp_c
+                end
+            elseif cfg.esp_corner_color_mode == "gradient" then
+                c_top, c_bot = cfg.esp_corner_color_top, cfg.esp_corner_color_bottom
+            else
+                c_top, c_bot = cfg.esp_color, cfg.esp_color
+            end
             local segs = {
                 {x0,y0, x0+len,y0}, {x0,y0, x0,y0+len},         -- topo-esq
                 {x1,y0, x1-len,y0}, {x1,y0, x1,y0+len},         -- topo-dir
                 {x0,y1, x0+len,y1}, {x0,y1, x0,y1-len},         -- baixo-esq
                 {x1,y1, x1-len,y1}, {x1,y1, x1,y1-len},         -- baixo-dir
             }
+            local seg_color = {c_top,c_top,c_top,c_top, c_bot,c_bot,c_bot,c_bot}
             for i = 1, 8 do
                 local s = segs[i]
                 cl[i].From    = Vector2.new(s[1], s[2])
                 cl[i].To      = Vector2.new(s[3], s[4])
-                cl[i].Color   = cfg.esp_color
+                cl[i].Color   = seg_color[i]
                 cl[i].Visible = true
             end
         elseif cfg.esp_boxes then
@@ -1861,6 +1887,24 @@ do
     make_toggle(p, "Box em cantos (desligado = contínua)", true, function(v)
         cfg.esp_box_style = v and "corner" or "full"
     end)
+
+    sec(p, "COR DA BOX EM CANTOS")
+    for _, opt in ipairs({
+        {label="Por HP (verde→vermelho)", mode="hp"},
+        {label="Gradiente fixo (topo→baixo)", mode="gradient"},
+        {label="Cor sólida", mode="solid"},
+    }) do
+        make_btn(p, opt.label, Color3.fromRGB(25,25,25), function()
+            cfg.esp_corner_color_mode = opt.mode
+        end)
+    end
+    make_rgb_picker(p, "Gradiente · topo", cfg.esp_corner_color_top, function(c)
+        cfg.esp_corner_color_top = c
+    end)
+    make_rgb_picker(p, "Gradiente · baixo", cfg.esp_corner_color_bottom, function(c)
+        cfg.esp_corner_color_bottom = c
+    end)
+
     make_toggle(p, "Nomes",            false, function(v) cfg.esp_names=v end)
     make_toggle(p, "Distância",        false, function(v) cfg.esp_dist=v end)
     make_toggle(p, "Barra de HP",      false, function(v) cfg.esp_health=v end)
