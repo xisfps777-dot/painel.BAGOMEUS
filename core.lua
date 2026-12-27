@@ -986,8 +986,8 @@ local sg = mi("ScreenGui", {
 local main = mi("Frame", {
     Name="Main",
     ZIndex=2,
-    Size=UDim2.new(0,560,0,420),
-    Position=UDim2.new(0.5,-280,0.5,-210),
+    Size=UDim2.new(0,0,0,0),
+    Position=UDim2.new(0.5,0,0.5,0),
     BackgroundColor3=cfg.ui_theme,
     BackgroundTransparency=0.05,
     BorderSizePixel=0,
@@ -2779,28 +2779,9 @@ do
     reg(dbtn, "BackgroundColor3")
     reg(mi("UIStroke", {Color=cfg.ui_accent, Thickness=1}, dbtn), "Color")
 
-    make_btn(p, "↻  RELOAD (fecha tudo e carrega de novo)", Color3.fromRGB(25,25,25), function()
-        reload_hook()
-    end)
-
-    local pu = true
-    conn("pulse", RunService.Heartbeat:Connect(function(dt)
-        local cur = dbtn.BackgroundTransparency
-        if pu then
-            dbtn.BackgroundTransparency = math.min(cur+dt*0.5, 0.5)
-            if dbtn.BackgroundTransparency >= 0.5 then pu=false end
-        else
-            dbtn.BackgroundTransparency = math.max(cur-dt*0.5, 0.1)
-            if dbtn.BackgroundTransparency <= 0.1 then pu=true end
-        end
-    end))
-    dbtn.MouseEnter:Connect(function()
-        tw(dbtn,{BackgroundColor3=cfg.ui_accent:Lerp(Color3.new(1,1,1), 0.25), BackgroundTransparency=0},0.15)
-    end)
-    dbtn.MouseLeave:Connect(function()
-        tw(dbtn,{BackgroundColor3=cfg.ui_accent, BackgroundTransparency=0.15},0.15)
-    end)
-    dbtn.MouseButton1Click:Connect(function()
+    -- v9.8: animação de saída ("BYE BYE") fatorada pra ser usada por DESTRUCT e RELOAD,
+    -- so muda o que roda no final (after)
+    local function play_bye_then(after)
         local bye_gui = Instance.new("ScreenGui")
         bye_gui.Name = GUI_NAME.."_bye"
         bye_gui.ResetOnSpawn = false
@@ -2859,9 +2840,34 @@ do
             ts:Create(lbl2,TweenInfo.new(0.35), {TextTransparency=1}):Play()
             task.delay(0.4, function()
                 pcall(function() bye_gui:Destroy() end)
-                getgenv().TC_DESTRUCT()
+                if after then after() end
             end)
         end)
+    end
+
+    make_btn(p, "↻  RELOAD (fecha tudo e carrega de novo)", Color3.fromRGB(25,25,25), function()
+        play_bye_then(function() reload_hook() end)
+    end)
+
+    local pu = true
+    conn("pulse", RunService.Heartbeat:Connect(function(dt)
+        local cur = dbtn.BackgroundTransparency
+        if pu then
+            dbtn.BackgroundTransparency = math.min(cur+dt*0.5, 0.5)
+            if dbtn.BackgroundTransparency >= 0.5 then pu=false end
+        else
+            dbtn.BackgroundTransparency = math.max(cur-dt*0.5, 0.1)
+            if dbtn.BackgroundTransparency <= 0.1 then pu=true end
+        end
+    end))
+    dbtn.MouseEnter:Connect(function()
+        tw(dbtn,{BackgroundColor3=cfg.ui_accent:Lerp(Color3.new(1,1,1), 0.25), BackgroundTransparency=0},0.15)
+    end)
+    dbtn.MouseLeave:Connect(function()
+        tw(dbtn,{BackgroundColor3=cfg.ui_accent, BackgroundTransparency=0.15},0.15)
+    end)
+    dbtn.MouseButton1Click:Connect(function()
+        play_bye_then(function() getgenv().TC_DESTRUCT() end)
     end)
 end
 
@@ -3670,8 +3676,6 @@ do
 end
 
 -- ── ABERTURA ANIMADA ──────────────────────────────────────────
-main.Size     = UDim2.new(0,0,0,0)
-main.Position = UDim2.new(0.5,0,0.5,0)
 task.delay(1.5, function()
     tw(main,
         {Size=UDim2.new(0,560,0,420), Position=UDim2.new(0.5,-280,0.5,-210)},
