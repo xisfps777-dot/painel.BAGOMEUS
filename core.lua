@@ -1,12 +1,12 @@
 -- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.7
--- v9.7: o RELOAD ignora arquivo salvo de versão antiga (evita voltar a UI velha)
 -- v9.6: fundo 100% fixo — código de troca (ID/link/arquivo) removido; só a visibilidade é ajustável
 -- v9.5: fundo fixo (sem seletor); só a visibilidade é ajustável
 -- v9.4: renomeado para BAGOMEUS + cor padrão rosa shock (#FC0FC0)
 -- v9.3: plano de fundo do painel (imagem por ID, link ou arquivo) — aba Ferramentas > PLANO DE FUNDO
 -- v9.3.2: imagem fixa padrão (ID 131647861797211) carregada ao iniciar
 -- v9.3.1: confirma que a imagem carregou de verdade, converte ID de Decal em ID de imagem, mostra o erro real
--- v9.2: zona de mira (cabeça/peito/pernas), lock-on grudento (alvo travado, ganho por dt, acumulador sub-pixel), checagem de parede, modo legit, botão RELOAD
+-- v9.2: zona de mira (cabeça/peito/pernas), lock-on grudento (alvo travado, ganho por dt, acumulador sub-pixel), checagem de parede, modo legit
+-- v9.8: botão RELOAD removido — só DESTRUCT fica na aba
 -- v8.3: chams_maintain detecta morte universal + re-apply no respawn + loop 0.15s
 -- v8.6: Inventory Viewer — aba Inventário (itens, ícone, equipado, quantidade, expandir/recolher, ordem por distância)
 -- v8.7: Radar Player (aba Radar) + toggles duplicados agora sincronizam entre abas
@@ -2757,7 +2757,6 @@ do
 end
 
 -- ── PAGE: DESTRUCT ────────────────────────────────────────────
-local reload_hook = function() end   -- v9.2: definido depois de set_gui()
 do
     local p = pages["Destruct"]
     mi("Frame", {Size=UDim2.new(1,0,0,60), BackgroundTransparency=1}, p)
@@ -2779,8 +2778,7 @@ do
     reg(dbtn, "BackgroundColor3")
     reg(mi("UIStroke", {Color=cfg.ui_accent, Thickness=1}, dbtn), "Color")
 
-    -- v9.8: animação de saída ("BYE BYE") fatorada pra ser usada por DESTRUCT e RELOAD,
-    -- so muda o que roda no final (after)
+    -- v9.8: animação de saída ("BYE BYE"), usada pelo DESTRUCT
     local function play_bye_then(after)
         local bye_gui = Instance.new("ScreenGui")
         bye_gui.Name = GUI_NAME.."_bye"
@@ -2844,10 +2842,6 @@ do
             end)
         end)
     end
-
-    make_btn(p, "↻  RELOAD (fecha tudo e carrega de novo)", Color3.fromRGB(25,25,25), function()
-        play_bye_then(function() reload_hook() end)
-    end)
 
     local pu = true
     conn("pulse", RunService.Heartbeat:Connect(function(dt)
@@ -3075,68 +3069,6 @@ local function set_gui(state)
             if not gui_open then main.Visible = false end
         end)
     end
-end
-
--- v9.2: RELOAD completo — fecha o painel, destrói tudo (destruct) e executa o script de novo.
--- precisa do código-fonte: getgenv().TC_RELOAD_SRC (string) OU o arquivo "bagomeus_core.lua" (ou "tc_core.lua") na pasta
--- workspace do executor. o fonte é compilado ANTES de destruir; se falhar, o painel não é tocado.
--- sem fonte disponível, cai num reload suave (fecha/reabre sem re-executar).
-reload_hook = function()
-    if gui_busy or not gui_open then return end
-
-    local src = getgenv().TC_RELOAD_SRC
-    if type(src) ~= "string" or #src < 100 then
-        src = nil
-        pcall(function()
-            for _, fname in ipairs({"bagomeus_core.lua", "tc_core.lua"}) do
-                if isfile and readfile and isfile(fname) then
-                    src = readfile(fname)
-                    break
-                end
-            end
-        end)
-    end
-
-    -- não deixa o reload reviver uma cópia velha guardada no workspace
-    if src then
-        local first = src:match("^[^\n]*") or ""
-        local v = tonumber(first:match("|%s*v(%d+%.%d+)"))
-        if v and v < 9.7 then
-            warn("[bagomeus] arquivo de reload é a v"..v.." (antiga) e foi ignorado. troque pelo core.lua novo (v9.7).")
-            src = nil
-            getgenv().TC_RELOAD_SRC = nil
-        end
-    end
-
-    local fn
-    if src and loadstring then
-        local f = loadstring(src)
-        if type(f) == "function" then fn = f end
-    end
-
-    if fn then
-        getgenv().TC_RELOAD_SRC = src      -- sobrevive ao destruct
-        set_gui(false)
-        task.delay(0.45, function()
-            pcall(getgenv().TC_DESTRUCT)   -- limpa conexões, drawings, guis, chams
-            task.wait(0.2)
-            local ok, err = pcall(fn)      -- carrega de novo (welcome + painel)
-            if not ok then warn("[bagomeus] reload falhou: "..tostring(err)) end
-        end)
-        return
-    end
-
-    -- fallback suave: sem fonte disponível
-    set_gui(false)
-    task.delay(0.45, function()
-        Aim.locked = nil; Aim.rem_x = 0; Aim.rem_y = 0
-        aim_last_sp = nil; aim_last_t = tick()
-        for pl in pairs(esp_pool) do pcall(esp_free, pl) end
-        table.clear(hp_cache)
-        if Chams.on then pcall(chams_disable); pcall(chams_enable) end
-        pcall(update_fov_circle)
-        task.delay(0.1, function() set_gui(true) end)
-    end)
 end
 
 local function try_toggle()
