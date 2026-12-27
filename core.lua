@@ -1,5 +1,6 @@
 -- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.3
 -- v9.3: plano de fundo do painel (imagem por ID, link ou arquivo) — aba Ferramentas > PLANO DE FUNDO
+-- v9.3.1: confirma que a imagem carregou de verdade, converte ID de Decal em ID de imagem, mostra o erro real
 -- v9.2: zona de mira (cabeça/peito/pernas), lock-on grudento (alvo travado, ganho por dt, acumulador sub-pixel), checagem de parede, modo legit, botão RELOAD
 -- v8.3: chams_maintain detecta morte universal + re-apply no respawn + loop 0.15s
 -- v8.6: Inventory Viewer — aba Inventário (itens, ícone, equipado, quantidade, expandir/recolher, ordem por distância)
@@ -1127,10 +1128,21 @@ end
 function BG.resolve(src, use_cache)
     src = tostring(src or ""):match("^%s*(.-)%s*$")
     if src == "" then return nil, "digite um ID, link ou nome de arquivo" end
-    if src:match("^%d+$") then return "rbxassetid://"..src end
     local low = src:lower()
-    if low:match("^rbxassetid://") or low:match("^rbxasset://")
-        or low:match("^https?://www%.roblox%.com/asset") then
+    local id = src:match("^%d+$") or low:match("^rbxassetid://(%d+)$")
+    if id then
+        -- o ID copiado da biblioteca do site costuma ser de DECAL; converte pro ID da imagem
+        local okg, objs = pcall(function() return game:GetObjects("rbxassetid://"..id) end)
+        if okg and type(objs) == "table" and objs[1] then
+            local o, tex = objs[1], nil
+            if o:IsA("Decal") or o:IsA("Texture") then tex = o.Texture
+            elseif o:IsA("ImageLabel") or o:IsA("ImageButton") then tex = o.Image end
+            pcall(function() o:Destroy() end)
+            if type(tex) == "string" and tex ~= "" then return tex end
+        end
+        return "rbxassetid://"..id
+    end
+    if low:match("^rbxasset://") or low:match("^https?://www%.roblox%.com/asset") then
         return src
     end
     local gca = getcustomasset or getsynasset
@@ -1157,13 +1169,34 @@ function BG.resolve(src, use_cache)
     return asset
 end
 
-function BG.set(src, use_cache)
-    local asset, err = BG.resolve(src, use_cache)
-    if not asset then return false, err end
-    BG.src = tostring(src):match("^%s*(.-)%s*$")
+-- aplica e espera a imagem carregar de verdade (PreloadAsync + IsLoaded)
+function BG.try(asset)
     bg_img.Image             = asset
     bg_img.ImageTransparency = 1 - BG.opacity
     bg_img.Visible           = true
+    local okp = false
+    pcall(function()
+        game:GetService("ContentProvider"):PreloadAsync({bg_img}, function(_, status)
+            if status == Enum.AssetFetchStatus.Success then okp = true end
+        end)
+    end)
+    task.wait(0.15)
+    return okp or bg_img.IsLoaded
+end
+
+function BG.set(src, use_cache)
+    local asset, err = BG.resolve(src, use_cache)
+    if not asset then return false, err end
+    local ok = BG.try(asset)
+    local id = tostring(asset):match("^rbxassetid://(%d+)$")
+    if not ok and id then
+        ok = BG.try("http://www.roblox.com/asset/?id="..id)   -- 2ª tentativa
+    end
+    if not ok then
+        BG.clear()
+        return false, "a imagem não carregou (ID inválido, privado, ou não é imagem). teste com um arquivo .png na pasta workspace"
+    end
+    BG.src = tostring(src):match("^%s*(.-)%s*$")
     BG.layers(true)
     return true
 end
