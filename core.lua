@@ -1,9 +1,10 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v8.9
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.0
 -- v8.3: chams_maintain detecta morte universal + re-apply no respawn + loop 0.15s
 -- v8.6: Inventory Viewer — aba Inventário (itens, ícone, equipado, quantidade, expandir/recolher, ordem por distância)
 -- v8.7: Radar Player (aba Radar) + toggles duplicados agora sincronizam entre abas
 -- v8.8: Tecla dedicada de liga/desliga do aimbot (sem abrir painel) — multi-select, configurável
 -- v8.9: Fix sincronização visual do aim_toggle + indicador ON/OFF na tela ao pressionar
+-- v9.0: FOV circle em 4 arcos com gradiente (estilo split) + ESP box em cantos (corner brackets)
 -- evasion: identity scramble, hook de namecheck, gui sob radar do anticheat
 
 -- ── GUARD ────────────────────────────────────────────────────
@@ -72,6 +73,8 @@ local cfg = {
     esp_health    = false,
     esp_color     = Color3.fromRGB(220,30,30),
     esp_max_dist  = 500,
+    esp_box_style = "corner",   -- v9.0: "full" (quadrado contínuo) | "corner" (cantos como na imagem)
+    esp_corner_len_ratio = 0.28,-- v9.0: tamanho de cada "L" do canto, proporção da menor dimensão da box
     teamcheck     = false,
     aim_enabled   = false,
     aim_fov       = 120,
@@ -83,6 +86,14 @@ local cfg = {
     aim_key       = Enum.UserInputType.MouseButton2,
     aim_is_key    = false,
     cam_fov       = 70,
+    -- v9.0: FOV circle em 4 arcos separados com gradiente (como na referência)
+    fov_style       = "split",            -- "solid" (círculo único) | "split" (4 arcos)
+    fov_split_segs  = 48,                 -- segmentos por arco (suavidade da curva)
+    fov_gap_deg     = 6,                  -- espaço em graus entre arcos adjacentes
+    fov_color_top    = Color3.fromRGB(70,220,120),
+    fov_color_right  = Color3.fromRGB(220,60,90),
+    fov_color_bottom = Color3.fromRGB(220,60,90),
+    fov_color_left   = Color3.fromRGB(70,220,120),
     -- v8.2: Chams
     chams_enabled      = false,
     chams_fill         = Color3.fromRGB(220,30,30),
@@ -325,13 +336,21 @@ local function get_aim_pos(char, prefer)
 end
 
 -- ── ESP POOL ─────────────────────────────────────────────────
+-- v9.0: box de cantos usa 8 Lines (2 por canto); box cheio usa 1 Square.
+-- ambos ficam alocados sempre — só troca qual conjunto fica Visible, pra
+-- trocar o estilo em runtime sem realocar Drawings.
 local function esp_alloc(pl)
+    local corner_lines = {}
+    for i = 1, 8 do
+        corner_lines[i] = new_draw("Line", {Visible=false, Thickness=2, Color=cfg.esp_color})
+    end
     local e = {
-        box      = new_draw("Square", {Visible=false,Thickness=1.5,Filled=false,Color=cfg.esp_color}),
-        name_lbl = new_draw("Text",   {Visible=false,Size=13,Font=Drawing.Fonts.UI,Center=true,Outline=true,Color=cfg.ui_text}),
-        dist_lbl = new_draw("Text",   {Visible=false,Size=11,Font=Drawing.Fonts.UI,Center=true,Outline=true,Color=cfg.ui_sub}),
-        hp_bg    = new_draw("Square", {Visible=false,Thickness=0,Filled=true,Color=Color3.fromRGB(20,20,20)}),
-        hp_bar   = new_draw("Square", {Visible=false,Thickness=0,Filled=true,Color=Color3.fromRGB(50,220,80)}),
+        box        = new_draw("Square", {Visible=false,Thickness=1.5,Filled=false,Color=cfg.esp_color}),
+        box_corner = corner_lines,
+        name_lbl   = new_draw("Text",   {Visible=false,Size=13,Font=Drawing.Fonts.UI,Center=true,Outline=true,Color=cfg.ui_text}),
+        dist_lbl   = new_draw("Text",   {Visible=false,Size=11,Font=Drawing.Fonts.UI,Center=true,Outline=true,Color=cfg.ui_sub}),
+        hp_bg      = new_draw("Square", {Visible=false,Thickness=0,Filled=true,Color=Color3.fromRGB(20,20,20)}),
+        hp_bar     = new_draw("Square", {Visible=false,Thickness=0,Filled=true,Color=Color3.fromRGB(50,220,80)}),
     }
     esp_pool[pl] = e
     return e
@@ -341,12 +360,14 @@ local function esp_hide(e)
     if not e then return end
     e.box.Visible=false; e.name_lbl.Visible=false; e.dist_lbl.Visible=false
     e.hp_bg.Visible=false; e.hp_bar.Visible=false
+    for _, l in ipairs(e.box_corner) do l.Visible=false end
 end
 
 local function esp_free(pl)
     local e = esp_pool[pl]; if not e then return end
     e.box:Remove(); e.name_lbl:Remove(); e.dist_lbl:Remove()
     e.hp_bg:Remove(); e.hp_bar:Remove()
+    for _, l in ipairs(e.box_corner) do l:Remove() end
     esp_pool[pl] = nil
     hp_cache[pl] = nil
 end
@@ -428,12 +449,36 @@ local function update_esp()
         local bx = (tsp.X + bsp.X) / 2 - bw / 2
         local by = math.min(tsp.Y, bsp.Y)
 
-        if cfg.esp_boxes then
+        if cfg.esp_boxes and cfg.esp_box_style == "corner" then
+            e.box.Visible = false
+            -- 4 cantos em "L": cada canto usa 2 Lines (perna horizontal + vertical)
+            local cl  = e.box_corner
+            local len = math.max(bw, bh) * cfg.esp_corner_len_ratio
+            len = math.min(len, bw/2, bh/2)
+            local x0, y0, x1, y1 = bx, by, bx+bw, by+bh
+            local segs = {
+                {x0,y0, x0+len,y0}, {x0,y0, x0,y0+len},         -- topo-esq
+                {x1,y0, x1-len,y0}, {x1,y0, x1,y0+len},         -- topo-dir
+                {x0,y1, x0+len,y1}, {x0,y1, x0,y1-len},         -- baixo-esq
+                {x1,y1, x1-len,y1}, {x1,y1, x1,y1-len},         -- baixo-dir
+            }
+            for i = 1, 8 do
+                local s = segs[i]
+                cl[i].From    = Vector2.new(s[1], s[2])
+                cl[i].To      = Vector2.new(s[3], s[4])
+                cl[i].Color   = cfg.esp_color
+                cl[i].Visible = true
+            end
+        elseif cfg.esp_boxes then
             e.box.Position = Vector2.new(bx, by)
             e.box.Size     = Vector2.new(bw, bh)
             e.box.Color    = cfg.esp_color
             e.box.Visible  = true
-        else e.box.Visible = false end
+            for _, l in ipairs(e.box_corner) do l.Visible = false end
+        else
+            e.box.Visible = false
+            for _, l in ipairs(e.box_corner) do l.Visible = false end
+        end
 
         if cfg.esp_names then
             e.name_lbl.Position = Vector2.new(bx + bw/2, by - 16)
@@ -477,17 +522,83 @@ local function update_esp()
 end
 
 -- ── FOV CIRCLE ───────────────────────────────────────────────
+-- estilo "solid": 1 Circle padrão.
+-- estilo "split" (v9.0): 4 arcos de 90° com gap entre eles, cada arco com
+-- gradiente linear entre duas cores — reproduz o visual verde→vermelho em
+-- cada quadrante da referência. Cada arco é uma fileira de Lines curtas
+-- (Drawing não tem "Arc" nativo, então aproximamos com segmentos).
 local fov_circle = Drawing.new("Circle")
 fov_circle.Visible=false; fov_circle.Filled=false
 fov_circle.Thickness=1; fov_circle.Color=Color3.fromRGB(220,220,220)
 fov_circle.NumSides=64
 drawings[#drawings+1] = fov_circle
 
+-- pool de segmentos pros 4 arcos; alocado sob demanda e reaproveitado
+local fov_arc_segs = {}   -- [arc_index] = { Line, Line, ... }
+local function fov_ensure_segs(n_arcs, segs_per_arc)
+    for a = 1, n_arcs do
+        fov_arc_segs[a] = fov_arc_segs[a] or {}
+        for i = 1, segs_per_arc do
+            if not fov_arc_segs[a][i] then
+                fov_arc_segs[a][i] = new_draw("Line", {Visible=false, Thickness=2})
+            end
+        end
+        -- some sobrando de uma troca de segs_per_arc anterior
+        for i = segs_per_arc+1, #fov_arc_segs[a] do
+            fov_arc_segs[a][i].Visible = false
+        end
+    end
+end
+
+local function lerp3(c0, c1, t) return c0:Lerp(c1, t) end
+
+local function draw_fov_arc(a_idx, center, radius, start_deg, end_deg, segs, color_start, color_end)
+    local list = fov_arc_segs[a_idx]
+    local span = end_deg - start_deg
+    for i = 1, segs do
+        local t0 = (i-1) / segs
+        local t1 = i / segs
+        local a0 = math.rad(start_deg + span * t0)
+        local a1 = math.rad(start_deg + span * t1)
+        local p0 = center + Vector2.new(math.cos(a0), math.sin(a0)) * radius
+        local p1 = center + Vector2.new(math.cos(a1), math.sin(a1)) * radius
+        local seg = list[i]
+        seg.From    = p0
+        seg.To      = p1
+        seg.Color   = lerp3(color_start, color_end, (t0+t1)/2)
+        seg.Visible = true
+    end
+end
+
 local function update_fov_circle()
-    local vp = cam.ViewportSize
-    fov_circle.Position = Vector2.new(vp.X/2, vp.Y/2)
-    fov_circle.Radius   = cfg.aim_fov
-    fov_circle.Visible  = cfg.aim_enabled
+    local vp     = cam.ViewportSize
+    local center = Vector2.new(vp.X/2, vp.Y/2)
+
+    if cfg.fov_style == "split" then
+        fov_circle.Visible = false
+        if not cfg.aim_enabled then
+            for _, list in pairs(fov_arc_segs) do
+                for _, l in ipairs(list) do l.Visible = false end
+            end
+            return
+        end
+        local segs = cfg.fov_split_segs
+        fov_ensure_segs(4, segs)
+        local gap = cfg.fov_gap_deg / 2
+        -- 4 quadrantes: topo-dir, baixo-dir, baixo-esq, topo-esq (sentido horário)
+        -- cada um vai da cor "externa" (topo/baixo) até a cor "lateral" (esq/dir)
+        draw_fov_arc(1, center, cfg.aim_fov, -90+gap,   0-gap, segs, cfg.fov_color_top,    cfg.fov_color_right)
+        draw_fov_arc(2, center, cfg.aim_fov,   0+gap,  90-gap, segs, cfg.fov_color_right,  cfg.fov_color_bottom)
+        draw_fov_arc(3, center, cfg.aim_fov,  90+gap, 180-gap, segs, cfg.fov_color_bottom, cfg.fov_color_left)
+        draw_fov_arc(4, center, cfg.aim_fov, 180+gap, 270-gap, segs, cfg.fov_color_left,   cfg.fov_color_top)
+    else
+        for _, list in pairs(fov_arc_segs) do
+            for _, l in ipairs(list) do l.Visible = false end
+        end
+        fov_circle.Position = center
+        fov_circle.Radius   = cfg.aim_fov
+        fov_circle.Visible  = cfg.aim_enabled
+    end
 end
 
 -- ── AIM STATE ─────────────────────────────────────────────────
@@ -1747,6 +1858,9 @@ do
     sec(p, "ESP")
     make_toggle(p, "Ativar ESP",       false, function(v) cfg.esp_enabled=v end, "esp")
     make_toggle(p, "Boxes",            false, function(v) cfg.esp_boxes=v end)
+    make_toggle(p, "Box em cantos (desligado = contínua)", true, function(v)
+        cfg.esp_box_style = v and "corner" or "full"
+    end)
     make_toggle(p, "Nomes",            false, function(v) cfg.esp_names=v end)
     make_toggle(p, "Distância",        false, function(v) cfg.esp_dist=v end)
     make_toggle(p, "Barra de HP",      false, function(v) cfg.esp_health=v end)
@@ -1825,6 +1939,22 @@ do
     make_slider(p, "FOV (px)",    20, 500, 120, "%d",   function(v) cfg.aim_fov=v update_fov_circle() end)
     make_slider(p, "Suavidade %", 1, 100,  85, "%d%%",  function(v) cfg.aim_smooth=v/100 end)
     make_slider(p, "Aceleração",  10, 90,  60, "%d",    function(v) cfg.aim_accel=v/100 end)
+
+    sec(p, "FOV CIRCLE")
+    make_toggle(p, "Estilo em 4 arcos (desligado = círculo único)", true, function(v)
+        cfg.fov_style = v and "split" or "solid"
+        update_fov_circle()
+    end)
+    make_slider(p, "Espaço entre arcos (°)", 0, 30, cfg.fov_gap_deg, "%d°", function(v)
+        cfg.fov_gap_deg = v; update_fov_circle()
+    end)
+    make_rgb_picker(p, "Cor topo/baixo", cfg.fov_color_top, function(c)
+        cfg.fov_color_top = c; cfg.fov_color_left = c; update_fov_circle()
+    end)
+    make_rgb_picker(p, "Cor laterais", cfg.fov_color_right, function(c)
+        cfg.fov_color_right = c; cfg.fov_color_bottom = c; update_fov_circle()
+    end)
+
     sec(p, "ALVO")
     for _, part in ipairs({"Head","HumanoidRootPart","Torso"}) do
         make_btn(p, "Alvo: "..part, Color3.fromRGB(25,25,25), function() cfg.aim_part=part end)
