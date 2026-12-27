@@ -1,4 +1,5 @@
 -- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.4
+-- v9.6: fundo 100% fixo — código de troca (ID/link/arquivo) removido; só a visibilidade é ajustável
 -- v9.5: fundo fixo (sem seletor); só a visibilidade é ajustável
 -- v9.4: renomeado para BAGOMEUS + cor padrão rosa shock (#FC0FC0)
 -- v9.3: plano de fundo do painel (imagem por ID, link ou arquivo) — aba Ferramentas > PLANO DE FUNDO
@@ -1129,48 +1130,18 @@ function BG.layers(on)
     av_mask_stroke.Transparency    = on and 1 or 0
 end
 
-function BG.resolve(src, use_cache)
-    src = tostring(src or ""):match("^%s*(.-)%s*$")
-    if src == "" then return nil, "digite um ID, link ou nome de arquivo" end
-    local low = src:lower()
-    local id = src:match("^%d+$") or low:match("^rbxassetid://(%d+)$")
-    if id then
-        -- o ID copiado da biblioteca do site costuma ser de DECAL; converte pro ID da imagem
-        local okg, objs = pcall(function() return game:GetObjects("rbxassetid://"..id) end)
-        if okg and type(objs) == "table" and objs[1] then
-            local o, tex = objs[1], nil
-            if o:IsA("Decal") or o:IsA("Texture") then tex = o.Texture
-            elseif o:IsA("ImageLabel") or o:IsA("ImageButton") then tex = o.Image end
-            pcall(function() o:Destroy() end)
-            if type(tex) == "string" and tex ~= "" then return tex end
-        end
-        return "rbxassetid://"..id
+-- imagem FIXA: sempre BG.default. se o ID for de Decal, converte pro ID da imagem.
+function BG.resolve()
+    local id = BG.default
+    local okg, objs = pcall(function() return game:GetObjects("rbxassetid://"..id) end)
+    if okg and type(objs) == "table" and objs[1] then
+        local o, tex = objs[1], nil
+        if o:IsA("Decal") or o:IsA("Texture") then tex = o.Texture
+        elseif o:IsA("ImageLabel") or o:IsA("ImageButton") then tex = o.Image end
+        pcall(function() o:Destroy() end)
+        if type(tex) == "string" and tex ~= "" then return tex end
     end
-    if low:match("^rbxasset://") or low:match("^https?://www%.roblox%.com/asset") then
-        return src
-    end
-    local gca = getcustomasset or getsynasset
-    if low:match("^https?://") then
-        if not (gca and writefile and isfile) then return nil, "executor sem getcustomasset/writefile" end
-        if use_cache and BG.cached and isfile(BG.cached) then
-            local okc, ac = pcall(gca, BG.cached)
-            if okc and ac then return ac end
-        end
-        local okd, data = pcall(function() return game:HttpGet(src) end)
-        if not okd or type(data) ~= "string" or #data < 100 then return nil, "falha ao baixar a imagem" end
-        local name = "tc_bg_"..tostring(os.time())..".png"
-        if not pcall(writefile, name, data) then return nil, "falha ao salvar a imagem" end
-        if BG.cached and BG.cached ~= name and delfile then pcall(delfile, BG.cached) end
-        BG.cached = name
-        local oka, asset = pcall(gca, name)
-        if not oka or not asset then return nil, "falha ao carregar a imagem baixada" end
-        return asset
-    end
-    if not (gca and isfile) then return nil, "executor sem getcustomasset" end
-    if not isfile(src) then return nil, "arquivo não encontrado no workspace: "..src end
-    local okf, asset = pcall(gca, src)
-    if not okf or not asset then return nil, "falha ao carregar o arquivo" end
-    return asset
+    return "rbxassetid://"..id
 end
 
 -- aplica e espera a imagem carregar de verdade (PreloadAsync + IsLoaded)
@@ -1188,19 +1159,14 @@ function BG.try(asset)
     return okp or bg_img.IsLoaded
 end
 
-function BG.set(src, use_cache)
-    local asset, err = BG.resolve(src, use_cache)
-    if not asset then return false, err end
+function BG.set()
+    local asset = BG.resolve()
     local ok = BG.try(asset)
     local id = tostring(asset):match("^rbxassetid://(%d+)$")
     if not ok and id then
         ok = BG.try("http://www.roblox.com/asset/?id="..id)   -- 2ª tentativa
     end
-    if not ok then
-        BG.clear()
-        return false, "a imagem não carregou (ID inválido, privado, ou não é imagem). teste com um arquivo .png na pasta workspace"
-    end
-    BG.src = tostring(src):match("^%s*(.-)%s*$")
+    if not ok then BG.clear(); return false end
     BG.layers(true)
     return true
 end
@@ -1237,7 +1203,7 @@ do
         end
     end)
     BG.target = target
-    task.spawn(function() pcall(BG.set, target, true) end)
+    task.spawn(function() pcall(BG.set) end)
 end
 
 -- ── PAGES ─────────────────────────────────────────────────────
@@ -2052,7 +2018,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v9.5")
+    info_row(p, "Versão GUI", "v9.6")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
