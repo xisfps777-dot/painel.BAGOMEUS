@@ -1,4 +1,5 @@
--- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.4
+-- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.7
+-- v9.7: o RELOAD ignora arquivo salvo de versão antiga (evita voltar a UI velha)
 -- v9.6: fundo 100% fixo — código de troca (ID/link/arquivo) removido; só a visibilidade é ajustável
 -- v9.5: fundo fixo (sem seletor); só a visibilidade é ajustável
 -- v9.4: renomeado para BAGOMEUS + cor padrão rosa shock (#FC0FC0)
@@ -2018,7 +2019,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v9.6")
+    info_row(p, "Versão GUI", "v9.7")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
@@ -3088,6 +3089,17 @@ reload_hook = function()
                 end
             end
         end)
+    end
+
+    -- não deixa o reload reviver uma cópia velha guardada no workspace
+    if src then
+        local first = src:match("^[^\n]*") or ""
+        local v = tonumber(first:match("|%s*v(%d+%.%d+)"))
+        if v and v < 9.7 then
+            warn("[bagomeus] arquivo de reload é a v"..v.." (antiga) e foi ignorado. troque pelo core.lua novo (v9.7).")
+            src = nil
+            getgenv().TC_RELOAD_SRC = nil
+        end
     end
 
     local fn
