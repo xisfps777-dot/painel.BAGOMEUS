@@ -1,5 +1,6 @@
 -- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.3
 -- v9.3: plano de fundo do painel (imagem por ID, link ou arquivo) — aba Ferramentas > PLANO DE FUNDO
+-- v9.3.2: imagem fixa padrão (ID 131647861797211) carregada ao iniciar
 -- v9.3.1: confirma que a imagem carregou de verdade, converte ID de Decal em ID de imagem, mostra o erro real
 -- v9.2: zona de mira (cabeça/peito/pernas), lock-on grudento (alvo travado, ganho por dt, acumulador sub-pixel), checagem de parede, modo legit, botão RELOAD
 -- v8.3: chams_maintain detecta morte universal + re-apply no respawn + loop 0.15s
@@ -1116,7 +1117,8 @@ local content = mi("Frame", {
 -- ── PLANO DE FUNDO (imagem) ───────────────────────────────────
 -- aceita: ID numérico / rbxassetid://ID, link https direto de imagem (baixa e cacheia),
 -- ou nome de arquivo (png/jpg) na pasta workspace do executor. a escolha é salva em tc_bg.txt.
-local BG = { file = "tc_bg.txt", src = "", opacity = 0.6, cached = nil, tok = 0 }
+local BG = { file = "tc_bg.txt", src = "", opacity = 0.6, cached = nil, tok = 0,
+             default = "131647861797211" }   -- imagem fixa padrão do painel
 
 function BG.layers(on)
     header.BackgroundTransparency  = on and 0.30 or 0
@@ -1221,18 +1223,22 @@ function BG.save()
     end)
 end
 
--- carrega a escolha salva (em thread separada: HttpGet pode yieldar)
-pcall(function()
-    if isfile and readfile and isfile(BG.file) then
-        local a, b, c = readfile(BG.file):match("^(.-)\n(.-)\n(.*)$")
-        local op = tonumber(b)
-        if op then BG.opacity = math.clamp(op, 0.1, 1) end
-        if c and c ~= "" then BG.cached = c end
-        if a and a ~= "" then
-            task.spawn(function() pcall(BG.set, a, true) end)
+-- carrega o fundo ao iniciar: usa a escolha salva (se houver); senão a imagem fixa padrão.
+-- (em thread separada: HttpGet/PreloadAsync podem yieldar)
+do
+    local target = BG.default
+    pcall(function()
+        if isfile and readfile and isfile(BG.file) then
+            local a, b, c = readfile(BG.file):match("^(.-)\n(.-)\n(.*)$")
+            local op = tonumber(b)
+            if op then BG.opacity = math.clamp(op, 0.1, 1) end
+            if c and c ~= "" then BG.cached = c end
+            if a and a ~= "" then target = a end
         end
-    end
-end)
+    end)
+    BG.target = target
+    task.spawn(function() pcall(BG.set, target, true) end)
+end
 
 -- ── PAGES ─────────────────────────────────────────────────────
 local TABS  = {"Início","Visual","Chams","Radar","Inventário","Aimbot","Ferramentas","Destruct"}
@@ -2784,7 +2790,7 @@ do
     local bg_box = mi("TextBox", {
         Size=UDim2.new(1,-16,1,-12), Position=UDim2.new(0,8,0,6),
         BackgroundColor3=Color3.fromRGB(30,30,30), BorderSizePixel=0,
-        Text=BG.src, PlaceholderText="ID do asset, link https ou arquivo.png",
+        Text=(BG.src ~= "" and BG.src) or BG.target or BG.default, PlaceholderText="ID do asset, link https ou arquivo.png",
         PlaceholderColor3=cfg.ui_sub, TextColor3=cfg.ui_text,
         TextSize=11, Font=Enum.Font.Gotham, ClearTextOnFocus=false,
         TextXAlignment=Enum.TextXAlignment.Left,
