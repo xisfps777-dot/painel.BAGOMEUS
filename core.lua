@@ -1,4 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.1
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.2
+-- v9.2: zona de mira (cabeça/peito/pernas), lock-on grudento (alvo travado, ganho por dt, acumulador sub-pixel), checagem de parede, modo legit, botão RELOAD
 -- v8.3: chams_maintain detecta morte universal + re-apply no respawn + loop 0.15s
 -- v8.6: Inventory Viewer — aba Inventário (itens, ícone, equipado, quantidade, expandir/recolher, ordem por distância)
 -- v8.7: Radar Player (aba Radar) + toggles duplicados agora sincronizam entre abas
@@ -87,6 +88,11 @@ local cfg = {
     aim_predict   = true,
     aim_accel     = 0.6,
     aim_part      = "Head",
+    aim_zone      = "Head",     -- v9.2: "Head" | "Chest" | "Legs"
+    aim_stick     = 0.85,       -- v9.2: grude perto do alvo (0 = nenhum, 1 = trava total)
+    aim_lock      = true,       -- v9.2: mantém o alvo travado até sair do FOV/morrer
+    aim_wallcheck = true,       -- v9.2: não mira em quem está atrás de parede
+    aim_legit     = false,      -- v9.2: modo legit (limita ganho, jitter, atraso de reação)
     aim_teamcheck = false,
     aim_key       = Enum.UserInputType.MouseButton2,
     aim_is_key    = false,
@@ -320,23 +326,42 @@ local function char_is_alive(char, hum)
 end
 
 -- ── AIMBOT: anchor point universal ───────────────────────────
-local AIM_FALLBACK_PARTS = {
-    "Head","HumanoidRootPart","Torso","UpperTorso","LowerTorso",
-    "Neck","Spine","Chest","hrp","root","body"
+local AIM_ZONES = {
+    Head  = {"Head"},
+    Chest = {"UpperTorso","Torso","LowerTorso","HumanoidRootPart"},
+    Legs  = {"LeftUpperLeg","RightUpperLeg","LeftLowerLeg","RightLowerLeg","Left Leg","Right Leg"},
 }
-local function get_aim_pos(char, prefer)
+local AIM_ANY = {"Head","UpperTorso","Torso","LowerTorso","HumanoidRootPart","hrp","root","body"}
+
+-- retorna posição de mira, parte-base (pra velocidade) ou nil
+local function get_aim_pos(char, zone)
     if not char then return nil end
-    local p = char:FindFirstChild(prefer)
-    if p and p:IsA("BasePart") then return p.Position end
-    for _, name in ipairs(AIM_FALLBACK_PARTS) do
-        local fp = char:FindFirstChild(name)
-        if fp and fp:IsA("BasePart") then return fp.Position end
+    local list = AIM_ZONES[zone] or AIM_ZONES.Head
+    if zone == "Legs" then
+        local sum, cnt = Vector3.zero, 0
+        for _, n in ipairs(list) do
+            local lp_ = char:FindFirstChild(n)
+            if lp_ and lp_:IsA("BasePart") then sum = sum + lp_.Position; cnt += 1 end
+        end
+        if cnt > 0 then return sum / cnt, char:FindFirstChild("HumanoidRootPart") end
+        -- sem pernas (rig customizado): estima pela raiz
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if root then return root.Position - Vector3.new(0, 2.2, 0), root end
+    else
+        for _, n in ipairs(list) do
+            local p = char:FindFirstChild(n)
+            if p and p:IsA("BasePart") then return p.Position, p end
+        end
+    end
+    for _, n in ipairs(AIM_ANY) do
+        local p = char:FindFirstChild(n)
+        if p and p:IsA("BasePart") then return p.Position, p end
     end
     local sum, cnt = Vector3.zero, 0
     for _, bp in ipairs(char:GetDescendants()) do
         if bp:IsA("BasePart") then sum = sum + bp.Position; cnt += 1 end
     end
-    if cnt > 0 then return sum / cnt end
+    if cnt > 0 then return sum / cnt, nil end
     return nil
 end
 
@@ -630,29 +655,83 @@ end
 -- ── AIM STATE ─────────────────────────────────────────────────
 local aim_last_sp = nil
 local aim_last_t  = 0
+local Aim = {
+    locked   = nil,   -- Player travado
+    rem_x    = 0,     -- resto sub-pixel (mousemoverel só aplica inteiros)
+    rem_y    = 0,
+    t_lock   = 0,     -- quando travou (atraso de reação do modo legit)
+    rayp     = nil,
+}
 
+local function aim_wall_clear(char, pos)
+    if not cfg.aim_wallcheck then return true end
+    local rp = Aim.rayp
+    if not rp then
+        rp = RaycastParams.new()
+        rp.FilterType = Enum.RaycastFilterType.Exclude
+        Aim.rayp = rp
+    end
+    local ignore = {}
+    if lp.Character then ignore[1] = lp.Character end
+    local origin = cam.CFrame.Position
+    for _ = 1, 4 do
+        rp.FilterDescendantsInstances = ignore
+        local hit = workspace:Raycast(origin, pos - origin, rp)
+        if not hit then return true end
+        local inst = hit.Instance
+        if inst:IsDescendantOf(char) then return true end
+        -- partes que não bloqueiam de verdade: ignora e tenta de novo
+        if inst.Transparency >= 0.9 or not inst.CanCollide then
+            ignore[#ignore+1] = inst
+        else
+            return false
+        end
+    end
+    return false
+end
+
+local function aim_candidate(pl, center, lp_team)
+    if pl == lp then return nil end
+    if cfg.aim_teamcheck and pl.Team == lp_team and pl.Team ~= nil then return nil end
+    local char = pl.Character
+    if not char then return nil end
+    local hum = get_hum(char)
+    if not char_is_alive(char, hum) then return nil end
+    local pos, base = get_aim_pos(char, cfg.aim_zone)
+    if not pos then return nil end
+    local sp = w2s(pos)
+    if not sp then return nil end
+    return sp, pos, base, char, (sp - center).Magnitude
+end
+
+-- devolve: player, screen_pos, world_pos, parte-base
 local function get_aim_target()
     local vp      = cam.ViewportSize
     local center  = Vector2.new(vp.X/2, vp.Y/2)
     local lp_team = lp.Team
-    local best_pl, best_sp, best_d = nil, nil, math.huge
+
+    -- alvo travado: só reavalia ele (barato e não troca de alvo no meio da luta)
+    if cfg.aim_lock and Aim.locked then
+        local sp, pos, base, char, d = aim_candidate(Aim.locked, center, lp_team)
+        if sp and d < cfg.aim_fov * 1.25 and aim_wall_clear(char, pos) then
+            return Aim.locked, sp, pos, base
+        end
+        Aim.locked = nil
+    end
+
+    local best_pl, best_sp, best_pos, best_base, best_d = nil, nil, nil, nil, math.huge
     for _, pl in ipairs(Players:GetPlayers()) do
-        if pl == lp then continue end
-        if cfg.aim_teamcheck and pl.Team == lp_team and pl.Team ~= nil then continue end
-        local char = pl.Character
-        if not char then continue end
-        local hum = get_hum(char)
-        if not char_is_alive(char, hum) then continue end
-        local aim_pos = get_aim_pos(char, cfg.aim_part)
-        if not aim_pos then continue end
-        local sp = w2s(aim_pos)
-        if not sp then continue end
-        local d = (sp - center).Magnitude
-        if d < cfg.aim_fov and d < best_d then
-            best_d=d; best_pl=pl; best_sp=sp
+        local sp, pos, base, char, d = aim_candidate(pl, center, lp_team)
+        if sp and d < cfg.aim_fov and d < best_d and aim_wall_clear(char, pos) then
+            best_d=d; best_pl=pl; best_sp=sp; best_pos=pos; best_base=base
         end
     end
-    return best_pl, best_sp
+    if best_pl ~= Aim.locked then
+        Aim.locked = best_pl
+        Aim.t_lock = tick()
+        Aim.rem_x, Aim.rem_y = 0, 0
+    end
+    return best_pl, best_sp, best_pos, best_base
 end
 
 -- ── CHAMS (Highlight) ─────────────────────────────────────────
@@ -1835,7 +1914,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v8.9")
+    info_row(p, "Versão GUI", "v9.2")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
@@ -1982,7 +2061,12 @@ do
     make_toggle(p, "Prediction",    true,  function(v) cfg.aim_predict=v end)
     make_slider(p, "FOV (px)",    20, 500, 120, "%d",   function(v) cfg.aim_fov=v update_fov_circle() end)
     make_slider(p, "Suavidade %", 1, 100,  85, "%d%%",  function(v) cfg.aim_smooth=v/100 end)
-    make_slider(p, "Aceleração",  10, 90,  60, "%d",    function(v) cfg.aim_accel=v/100 end)
+    make_slider(p, "Grude (perto do alvo)", 0, 100, 85, "%d%%", function(v) cfg.aim_stick=v/100 end)
+    make_toggle(p, "Travar no alvo (não troca no meio da luta)", true, function(v)
+        cfg.aim_lock = v; Aim.locked = nil
+    end)
+    make_toggle(p, "Checar parede (não mira através)", true, function(v) cfg.aim_wallcheck=v end)
+    make_toggle(p, "Modo legit (menos grude, jitter, reação)", false, function(v) cfg.aim_legit=v end)
 
     sec(p, "FOV CIRCLE")
     make_toggle(p, "Estilo em 4 arcos (desligado = círculo único)", true, function(v)
@@ -1999,10 +2083,66 @@ do
         cfg.fov_color_right = c; cfg.fov_color_bottom = c; update_fov_circle()
     end)
 
-    sec(p, "ALVO")
-    for _, part in ipairs({"Head","HumanoidRootPart","Torso"}) do
-        make_btn(p, "Alvo: "..part, Color3.fromRGB(25,25,25), function() cfg.aim_part=part end)
+    sec(p, "ONDE O TIRO VAI")
+    local zone_lbl = mi("Frame", {
+        Size=UDim2.new(1,0,0,30),
+        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
+    }, p)
+    mi("UICorner", {CornerRadius=UDim.new(0,6)}, zone_lbl)
+    mi("TextLabel", {
+        Size=UDim2.new(0.5,0,1,0), Position=UDim2.new(0,10,0,0),
+        BackgroundTransparency=1, Text="Zona atual", TextColor3=cfg.ui_sub,
+        TextSize=11, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+    }, zone_lbl)
+    local zone_cur = mi("TextLabel", {
+        Size=UDim2.new(0.5,-10,1,0), Position=UDim2.new(0.5,0,0,0),
+        BackgroundTransparency=1, Text="Cabeça", TextColor3=cfg.ui_text,
+        TextSize=11, Font=Enum.Font.GothamBold, TextXAlignment=Enum.TextXAlignment.Right,
+    }, zone_lbl)
+
+    local ZONES = {
+        {label="Cabeça", val="Head"},
+        {label="Peito",  val="Chest"},
+        {label="Pernas", val="Legs"},
+    }
+    local zone_btns = {}
+    local function select_zone(z)
+        cfg.aim_zone = z.val
+        cfg.aim_part = z.val
+        zone_cur.Text = z.label
+        Aim.locked = nil
+        for _, zb in ipairs(zone_btns) do
+            local active = zb.z == z
+            tw(zb.btn, {
+                BackgroundColor3 = active and cfg.ui_accent or Color3.fromRGB(25,25,25),
+                BackgroundTransparency = active and 0.1 or 0,
+            }, 0.12)
+        end
     end
+    theme_fns[#theme_fns+1] = function()
+        for _, zb in ipairs(zone_btns) do
+            if zb.z.val == cfg.aim_zone then zb.btn.BackgroundColor3 = cfg.ui_accent end
+        end
+    end
+    local zgrid = mi("Frame", {
+        Size=UDim2.new(1,0,0,34), BackgroundTransparency=1,
+    }, p)
+    mi("UIGridLayout", {
+        CellSize=UDim2.new(1/3,-4,0,32),
+        CellPadding=UDim2.new(0,4,0,4),
+        SortOrder=Enum.SortOrder.LayoutOrder,
+    }, zgrid)
+    for i, z in ipairs(ZONES) do
+        local btn = mi("TextButton", {
+            LayoutOrder=i, BackgroundColor3=Color3.fromRGB(25,25,25), BorderSizePixel=0,
+            Text=z.label, TextColor3=cfg.ui_text,
+            TextSize=12, Font=Enum.Font.GothamBold, AutoButtonColor=false,
+        }, zgrid)
+        mi("UICorner", {CornerRadius=UDim.new(0,6)}, btn)
+        zone_btns[#zone_btns+1] = {btn=btn, z=z}
+        btn.MouseButton1Click:Connect(function() select_zone(z) end)
+    end
+    select_zone(ZONES[1])
 
     sec(p, "BOTÃO DE ATIVAR (segurar para mirar)")
     local key_lbl_row = mi("Frame", {
@@ -2504,6 +2644,7 @@ do
 end
 
 -- ── PAGE: DESTRUCT ────────────────────────────────────────────
+local reload_hook = function() end   -- v9.2: definido depois de set_gui()
 do
     local p = pages["Destruct"]
     mi("Frame", {Size=UDim2.new(1,0,0,60), BackgroundTransparency=1}, p)
@@ -2524,6 +2665,10 @@ do
     mi("UICorner", {CornerRadius=UDim.new(0,8)}, dbtn)
     reg(dbtn, "BackgroundColor3")
     reg(mi("UIStroke", {Color=cfg.ui_accent, Thickness=1}, dbtn), "Color")
+
+    make_btn(p, "↻  RELOAD (fecha e reabre o painel)", Color3.fromRGB(25,25,25), function()
+        reload_hook()
+    end)
 
     local pu = true
     conn("pulse", RunService.Heartbeat:Connect(function(dt)
@@ -2811,6 +2956,22 @@ local function set_gui(state)
             if not gui_open then main.Visible = false end
         end)
     end
+end
+
+-- v9.2: reload suave — fecha o painel, zera o estado em runtime e reabre.
+-- não re-executa o script; mantém configurações, tema e conexões.
+reload_hook = function()
+    if gui_busy or not gui_open then return end
+    set_gui(false)
+    task.delay(0.45, function()
+        Aim.locked = nil; Aim.rem_x = 0; Aim.rem_y = 0
+        aim_last_sp = nil; aim_last_t = tick()
+        for pl in pairs(esp_pool) do pcall(esp_free, pl) end
+        table.clear(hp_cache)
+        if Chams.on then pcall(chams_disable); pcall(chams_enable) end
+        pcall(update_fov_circle)
+        task.delay(0.1, function() set_gui(true) end)
+    end)
 end
 
 local function try_toggle()
@@ -3199,7 +3360,7 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
     end
 
     if aim_held then
-        local _, sp = get_aim_target()
+        local _, sp, wpos, base = get_aim_target()
         if sp then
             local vp     = cam.ViewportSize
             local center = Vector2.new(vp.X/2, vp.Y/2)
@@ -3207,34 +3368,61 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
             local dt     = math.clamp(now - aim_last_t, 0.001, 0.05)
             aim_last_t   = now
 
-            local predicted = sp
-            if cfg.aim_predict and aim_last_sp then
-                local vel   = (sp - aim_last_sp) / dt
-                predicted   = sp + vel * dt * 0.5
-            end
-            aim_last_sp = sp
-
-            local delta = predicted - center
-            local dist  = delta.Magnitude
-
-            if dist > 0.5 then
-                local t_norm = math.clamp(dist / cfg.aim_fov, 0, 1)
-                local accel  = t_norm ^ cfg.aim_accel
-                local step = delta.Unit * (dist * cfg.aim_smooth * accel)
-                if step.Magnitude > dist then
-                    step = delta
+            -- atraso de reação (modo legit): espera um instante depois de travar
+            if cfg.aim_legit and now - Aim.t_lock < 0.12 then
+                aim_last_sp = sp
+            else
+                -- prediction por velocidade REAL do alvo no mundo (não ruído de tela)
+                local target_sp = sp
+                if cfg.aim_predict and base then
+                    local ok, vel = pcall(function() return base.AssemblyLinearVelocity end)
+                    if ok and vel then
+                        local psp = w2s(wpos + vel * 0.06)
+                        if psp then target_sp = psp end
+                    end
                 end
-                if mousemoverel then
-                    mousemoverel(step.X, step.Y)
+                aim_last_sp = sp
+
+                local delta = target_sp - center
+                local dist  = delta.Magnitude
+
+                if dist > 0.35 then
+                    -- ganho: longe = suavidade; perto = sobe até travar (grude)
+                    local t_norm = math.clamp(dist / cfg.aim_fov, 0, 1)
+                    local gain   = cfg.aim_smooth + (1 - cfg.aim_smooth) * cfg.aim_stick * (1 - t_norm)^2
+                    if cfg.aim_legit then gain = math.min(gain, 0.35) end
+                    -- normaliza por frame-rate (60fps = referência)
+                    local alpha = 1 - (1 - math.clamp(gain, 0, 0.999)) ^ (dt * 60)
+
+                    local sx, sy = delta.X * alpha, delta.Y * alpha
+                    if cfg.aim_legit then
+                        sx = sx + (math.random() - 0.5) * 0.9
+                        sy = sy + (math.random() - 0.5) * 0.9
+                    end
+
+                    -- acumula fração: mousemoverel só move inteiros, sem isso perto do alvo trava "solto"
+                    Aim.rem_x = Aim.rem_x + sx
+                    Aim.rem_y = Aim.rem_y + sy
+                    local mx = Aim.rem_x >= 0 and math.floor(Aim.rem_x) or math.ceil(Aim.rem_x)
+                    local my = Aim.rem_y >= 0 and math.floor(Aim.rem_y) or math.ceil(Aim.rem_y)
+                    Aim.rem_x = Aim.rem_x - mx
+                    Aim.rem_y = Aim.rem_y - my
+
+                    if (mx ~= 0 or my ~= 0) and mousemoverel then
+                        mousemoverel(mx, my)
+                    end
                 end
             end
         else
             aim_last_sp = nil
             aim_last_t  = tick()
+            Aim.rem_x, Aim.rem_y = 0, 0
         end
     else
         aim_last_sp = nil
         aim_last_t  = tick()
+        Aim.locked  = nil
+        Aim.rem_x, Aim.rem_y = 0, 0
     end
 
     update_esp()
