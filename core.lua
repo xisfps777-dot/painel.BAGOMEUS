@@ -2666,7 +2666,7 @@ do
     reg(dbtn, "BackgroundColor3")
     reg(mi("UIStroke", {Color=cfg.ui_accent, Thickness=1}, dbtn), "Color")
 
-    make_btn(p, "↻  RELOAD (fecha e reabre o painel)", Color3.fromRGB(25,25,25), function()
+    make_btn(p, "↻  RELOAD (fecha tudo e carrega de novo)", Color3.fromRGB(25,25,25), function()
         reload_hook()
     end)
 
@@ -2958,10 +2958,42 @@ local function set_gui(state)
     end
 end
 
--- v9.2: reload suave — fecha o painel, zera o estado em runtime e reabre.
--- não re-executa o script; mantém configurações, tema e conexões.
+-- v9.2: RELOAD completo — fecha o painel, destrói tudo (destruct) e executa o script de novo.
+-- precisa do código-fonte: getgenv().TC_RELOAD_SRC (string) OU o arquivo "tc_core.lua" na pasta
+-- workspace do executor. o fonte é compilado ANTES de destruir; se falhar, o painel não é tocado.
+-- sem fonte disponível, cai num reload suave (fecha/reabre sem re-executar).
 reload_hook = function()
     if gui_busy or not gui_open then return end
+
+    local src = getgenv().TC_RELOAD_SRC
+    if type(src) ~= "string" or #src < 100 then
+        src = nil
+        pcall(function()
+            if isfile and readfile and isfile("tc_core.lua") then
+                src = readfile("tc_core.lua")
+            end
+        end)
+    end
+
+    local fn
+    if src and loadstring then
+        local f = loadstring(src)
+        if type(f) == "function" then fn = f end
+    end
+
+    if fn then
+        getgenv().TC_RELOAD_SRC = src      -- sobrevive ao destruct
+        set_gui(false)
+        task.delay(0.45, function()
+            pcall(getgenv().TC_DESTRUCT)   -- limpa conexões, drawings, guis, chams
+            task.wait(0.2)
+            local ok, err = pcall(fn)      -- carrega de novo (welcome + painel)
+            if not ok then warn("[tony-country] reload falhou: "..tostring(err)) end
+        end)
+        return
+    end
+
+    -- fallback suave: sem fonte disponível
     set_gui(false)
     task.delay(0.45, function()
         Aim.locked = nil; Aim.rem_x = 0; Aim.rem_y = 0
