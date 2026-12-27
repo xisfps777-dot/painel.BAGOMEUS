@@ -1,4 +1,5 @@
--- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.2
+-- tony-country/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.3
+-- v9.3: plano de fundo do painel (imagem por ID, link ou arquivo) — aba Ferramentas > PLANO DE FUNDO
 -- v9.2: zona de mira (cabeça/peito/pernas), lock-on grudento (alvo travado, ganho por dt, acumulador sub-pixel), checagem de parede, modo legit, botão RELOAD
 -- v8.3: chams_maintain detecta morte universal + re-apply no respawn + loop 0.15s
 -- v8.6: Inventory Viewer — aba Inventário (itens, ícone, equipado, quantidade, expandir/recolher, ordem por distância)
@@ -989,6 +990,15 @@ local main = mi("Frame", {
 mi("UICorner", {CornerRadius=UDim.new(0,10)}, main)
 mi("UIStroke", {Color=Color3.fromRGB(45,45,45), Thickness=1}, main)
 
+-- v9.3: camada da imagem de fundo — sempre abaixo de header/sidebar/content
+local bg_img = mi("ImageLabel", {
+    Name="Bg", ZIndex=0, Size=UDim2.new(1,0,1,0),
+    BackgroundTransparency=1, BorderSizePixel=0,
+    Image="", ImageTransparency=0.4,
+    ScaleType=Enum.ScaleType.Crop, Visible=false,
+}, main)
+mi("UICorner", {CornerRadius=UDim.new(0,10)}, bg_img)
+
 -- ── HEADER ───────────────────────────────────────────────────
 local header = mi("Frame", {
     Size=UDim2.new(1,0,0,70),
@@ -1019,7 +1029,7 @@ local av_mask = mi("Frame", {
     Size=AV_SIZE, Position=AV_POS, BackgroundTransparency=1, BorderSizePixel=0,
 }, header)
 mi("UICorner", {CornerRadius=UDim.new(1,0)}, av_mask)
-mi("UIStroke", {
+local av_mask_stroke = mi("UIStroke", {
     Color=Color3.fromRGB(8,8,8), Thickness=10,
     ApplyStrokeMode=Enum.ApplyStrokeMode.Border,
 }, av_mask)
@@ -1101,6 +1111,95 @@ local content = mi("Frame", {
     BackgroundColor3=Color3.fromRGB(12,12,12), BorderSizePixel=0,
     ClipsDescendants=true,
 }, main)
+
+-- ── PLANO DE FUNDO (imagem) ───────────────────────────────────
+-- aceita: ID numérico / rbxassetid://ID, link https direto de imagem (baixa e cacheia),
+-- ou nome de arquivo (png/jpg) na pasta workspace do executor. a escolha é salva em tc_bg.txt.
+local BG = { file = "tc_bg.txt", src = "", opacity = 0.6, cached = nil, tok = 0 }
+
+function BG.layers(on)
+    header.BackgroundTransparency  = on and 0.30 or 0
+    sidebar.BackgroundTransparency = on and 0.45 or 0
+    content.BackgroundTransparency = on and 0.50 or 0
+    av_mask_stroke.Transparency    = on and 1 or 0
+end
+
+function BG.resolve(src, use_cache)
+    src = tostring(src or ""):match("^%s*(.-)%s*$")
+    if src == "" then return nil, "digite um ID, link ou nome de arquivo" end
+    if src:match("^%d+$") then return "rbxassetid://"..src end
+    local low = src:lower()
+    if low:match("^rbxassetid://") or low:match("^rbxasset://")
+        or low:match("^https?://www%.roblox%.com/asset") then
+        return src
+    end
+    local gca = getcustomasset or getsynasset
+    if low:match("^https?://") then
+        if not (gca and writefile and isfile) then return nil, "executor sem getcustomasset/writefile" end
+        if use_cache and BG.cached and isfile(BG.cached) then
+            local okc, ac = pcall(gca, BG.cached)
+            if okc and ac then return ac end
+        end
+        local okd, data = pcall(function() return game:HttpGet(src) end)
+        if not okd or type(data) ~= "string" or #data < 100 then return nil, "falha ao baixar a imagem" end
+        local name = "tc_bg_"..tostring(os.time())..".png"
+        if not pcall(writefile, name, data) then return nil, "falha ao salvar a imagem" end
+        if BG.cached and BG.cached ~= name and delfile then pcall(delfile, BG.cached) end
+        BG.cached = name
+        local oka, asset = pcall(gca, name)
+        if not oka or not asset then return nil, "falha ao carregar a imagem baixada" end
+        return asset
+    end
+    if not (gca and isfile) then return nil, "executor sem getcustomasset" end
+    if not isfile(src) then return nil, "arquivo não encontrado no workspace: "..src end
+    local okf, asset = pcall(gca, src)
+    if not okf or not asset then return nil, "falha ao carregar o arquivo" end
+    return asset
+end
+
+function BG.set(src, use_cache)
+    local asset, err = BG.resolve(src, use_cache)
+    if not asset then return false, err end
+    BG.src = tostring(src):match("^%s*(.-)%s*$")
+    bg_img.Image             = asset
+    bg_img.ImageTransparency = 1 - BG.opacity
+    bg_img.Visible           = true
+    BG.layers(true)
+    return true
+end
+
+function BG.clear()
+    bg_img.Image   = ""
+    bg_img.Visible = false
+    BG.layers(false)
+    BG.src = ""
+end
+
+function BG.save()
+    BG.tok += 1
+    local my = BG.tok
+    task.delay(0.5, function()
+        if my ~= BG.tok then return end
+        pcall(function()
+            if writefile then
+                writefile(BG.file, BG.src.."\n"..string.format("%.2f", BG.opacity).."\n"..(BG.cached or ""))
+            end
+        end)
+    end)
+end
+
+-- carrega a escolha salva (em thread separada: HttpGet pode yieldar)
+pcall(function()
+    if isfile and readfile and isfile(BG.file) then
+        local a, b, c = readfile(BG.file):match("^(.-)\n(.-)\n(.*)$")
+        local op = tonumber(b)
+        if op then BG.opacity = math.clamp(op, 0.1, 1) end
+        if c and c ~= "" then BG.cached = c end
+        if a and a ~= "" then
+            task.spawn(function() pcall(BG.set, a, true) end)
+        end
+    end
+end)
 
 -- ── PAGES ─────────────────────────────────────────────────────
 local TABS  = {"Início","Visual","Chams","Radar","Inventário","Aimbot","Ferramentas","Destruct"}
@@ -1914,7 +2013,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v9.2")
+    info_row(p, "Versão GUI", "v9.3")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
@@ -2641,6 +2740,59 @@ do
     end)
 
     refresh_bars()
+
+    -- ── PLANO DE FUNDO ─────────────────────────────────────────
+    sec(p, "PLANO DE FUNDO")
+    local bg_row = mi("Frame", {
+        Size=UDim2.new(1,0,0,36),
+        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
+    }, p)
+    mi("UICorner", {CornerRadius=UDim.new(0,6)}, bg_row)
+    local bg_box = mi("TextBox", {
+        Size=UDim2.new(1,-16,1,-12), Position=UDim2.new(0,8,0,6),
+        BackgroundColor3=Color3.fromRGB(30,30,30), BorderSizePixel=0,
+        Text=BG.src, PlaceholderText="ID do asset, link https ou arquivo.png",
+        PlaceholderColor3=cfg.ui_sub, TextColor3=cfg.ui_text,
+        TextSize=11, Font=Enum.Font.Gotham, ClearTextOnFocus=false,
+        TextXAlignment=Enum.TextXAlignment.Left,
+        TextTruncate=Enum.TextTruncate.AtEnd,
+    }, bg_row)
+    mi("UICorner", {CornerRadius=UDim.new(0,4)}, bg_box)
+    mi("UIPadding", {PaddingLeft=UDim.new(0,6), PaddingRight=UDim.new(0,6)}, bg_box)
+
+    local bg_status = mi("TextLabel", {
+        Size=UDim2.new(1,0,0,28), BackgroundTransparency=1,
+        Text="use o ID de uma imagem do Roblox, um link direto (.png/.jpg) ou um arquivo da pasta workspace",
+        TextColor3=cfg.ui_sub, TextSize=10, Font=Enum.Font.Gotham,
+        TextWrapped=true, TextXAlignment=Enum.TextXAlignment.Left,
+        TextYAlignment=Enum.TextYAlignment.Top,
+    }, p)
+    local function bg_msg(t, ok)
+        bg_status.Text = t
+        bg_status.TextColor3 = ok == true and Color3.fromRGB(50,220,80)
+            or ok == false and Color3.fromRGB(220,60,60) or cfg.ui_sub
+    end
+
+    make_btn(p, "Aplicar imagem", Color3.fromRGB(25,25,25), function()
+        bg_msg("carregando...")
+        task.spawn(function()
+            local okc, ok, err = pcall(BG.set, bg_box.Text, false)
+            if okc and ok then
+                BG.save(); bg_msg("imagem aplicada", true)
+            else
+                bg_msg(okc and (err or "erro ao carregar") or tostring(ok), false)
+            end
+        end)
+    end)
+    make_btn(p, "Remover imagem", Color3.fromRGB(25,25,25), function()
+        BG.clear(); BG.save(); bg_box.Text = ""
+        bg_msg("imagem removida")
+    end)
+    make_slider(p, "Visibilidade da imagem", 10, 100, math.floor(BG.opacity*100 + 0.5), "%d%%", function(v)
+        BG.opacity = v/100
+        bg_img.ImageTransparency = 1 - BG.opacity
+        BG.save()
+    end)
 end
 
 -- ── PAGE: DESTRUCT ────────────────────────────────────────────
