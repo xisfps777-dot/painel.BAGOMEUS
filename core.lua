@@ -1,4 +1,5 @@
 -- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.4
+-- v9.5: fundo fixo (sem seletor); só a visibilidade é ajustável
 -- v9.4: renomeado para BAGOMEUS + cor padrão rosa shock (#FC0FC0)
 -- v9.3: plano de fundo do painel (imagem por ID, link ou arquivo) — aba Ferramentas > PLANO DE FUNDO
 -- v9.3.2: imagem fixa padrão (ID 131647861797211) carregada ao iniciar
@@ -1224,17 +1225,15 @@ function BG.save()
     end)
 end
 
--- carrega o fundo ao iniciar: usa a escolha salva (se houver); senão a imagem fixa padrão.
+-- carrega o fundo ao iniciar: SEMPRE a imagem fixa (BG.default); o arquivo salvo guarda só a visibilidade.
 -- (em thread separada: HttpGet/PreloadAsync podem yieldar)
 do
     local target = BG.default
     pcall(function()
         if isfile and readfile and isfile(BG.file) then
-            local a, b, c = readfile(BG.file):match("^(.-)\n(.-)\n(.*)$")
+            local _, b = readfile(BG.file):match("^(.-)\n(.-)\n(.*)$")
             local op = tonumber(b)
             if op then BG.opacity = math.clamp(op, 0.1, 1) end
-            if c and c ~= "" then BG.cached = c end
-            if a and a ~= "" then target = a end
         end
     end)
     BG.target = target
@@ -2053,7 +2052,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v9.4")
+    info_row(p, "Versão GUI", "v9.5")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
@@ -2783,51 +2782,6 @@ do
 
     -- ── PLANO DE FUNDO ─────────────────────────────────────────
     sec(p, "PLANO DE FUNDO")
-    local bg_row = mi("Frame", {
-        Size=UDim2.new(1,0,0,36),
-        BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
-    }, p)
-    mi("UICorner", {CornerRadius=UDim.new(0,6)}, bg_row)
-    local bg_box = mi("TextBox", {
-        Size=UDim2.new(1,-16,1,-12), Position=UDim2.new(0,8,0,6),
-        BackgroundColor3=Color3.fromRGB(30,30,30), BorderSizePixel=0,
-        Text=(BG.src ~= "" and BG.src) or BG.target or BG.default, PlaceholderText="ID do asset, link https ou arquivo.png",
-        PlaceholderColor3=cfg.ui_sub, TextColor3=cfg.ui_text,
-        TextSize=11, Font=Enum.Font.Gotham, ClearTextOnFocus=false,
-        TextXAlignment=Enum.TextXAlignment.Left,
-        TextTruncate=Enum.TextTruncate.AtEnd,
-    }, bg_row)
-    mi("UICorner", {CornerRadius=UDim.new(0,4)}, bg_box)
-    mi("UIPadding", {PaddingLeft=UDim.new(0,6), PaddingRight=UDim.new(0,6)}, bg_box)
-
-    local bg_status = mi("TextLabel", {
-        Size=UDim2.new(1,0,0,28), BackgroundTransparency=1,
-        Text="use o ID de uma imagem do Roblox, um link direto (.png/.jpg) ou um arquivo da pasta workspace",
-        TextColor3=cfg.ui_sub, TextSize=10, Font=Enum.Font.Gotham,
-        TextWrapped=true, TextXAlignment=Enum.TextXAlignment.Left,
-        TextYAlignment=Enum.TextYAlignment.Top,
-    }, p)
-    local function bg_msg(t, ok)
-        bg_status.Text = t
-        bg_status.TextColor3 = ok == true and Color3.fromRGB(50,220,80)
-            or ok == false and Color3.fromRGB(220,60,60) or cfg.ui_sub
-    end
-
-    make_btn(p, "Aplicar imagem", Color3.fromRGB(25,25,25), function()
-        bg_msg("carregando...")
-        task.spawn(function()
-            local okc, ok, err = pcall(BG.set, bg_box.Text, false)
-            if okc and ok then
-                BG.save(); bg_msg("imagem aplicada", true)
-            else
-                bg_msg(okc and (err or "erro ao carregar") or tostring(ok), false)
-            end
-        end)
-    end)
-    make_btn(p, "Remover imagem", Color3.fromRGB(25,25,25), function()
-        BG.clear(); BG.save(); bg_box.Text = ""
-        bg_msg("imagem removida")
-    end)
     make_slider(p, "Visibilidade da imagem", 10, 100, math.floor(BG.opacity*100 + 0.5), "%d%%", function(v)
         BG.opacity = v/100
         bg_img.ImageTransparency = 1 - BG.opacity
