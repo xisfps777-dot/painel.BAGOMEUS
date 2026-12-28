@@ -6,7 +6,7 @@
 -- v9.3.2: imagem fixa padrão (ID 131647861797211) carregada ao iniciar
 -- v9.3.1: confirma que a imagem carregou de verdade, converte ID de Decal em ID de imagem, mostra o erro real
 -- v9.2: zona de mira (cabeça/peito/pernas), lock-on grudento (alvo travado, ganho por dt, acumulador sub-pixel), checagem de parede, modo legit
--- v9.8: botão RELOAD removido — só DESTRUCT fica na aba
+-- v9.7: botão RELOAD removido — só DESTRUCT fica na aba; curva de grude do aimbot refeita (piso mínimo + trava dura perto do alvo)
 -- v8.3: chams_maintain detecta morte universal + re-apply no respawn + loop 0.15s
 -- v8.6: Inventory Viewer — aba Inventário (itens, ícone, equipado, quantidade, expandir/recolher, ordem por distância)
 -- v8.7: Radar Player (aba Radar) + toggles duplicados agora sincronizam entre abas
@@ -91,12 +91,12 @@ local cfg = {
     teamcheck     = false,
     aim_enabled   = false,
     aim_fov       = 120,
-    aim_smooth    = 0.85,
+    aim_smooth    = 0.9,
     aim_predict   = true,
     aim_accel     = 0.6,
     aim_part      = "Head",
     aim_zone      = "Head",     -- v9.2: "Head" | "Chest" | "Legs"
-    aim_stick     = 0.85,       -- v9.2: grude perto do alvo (0 = nenhum, 1 = trava total)
+    aim_stick     = 0.92,       -- v9.2: grude perto do alvo (0 = nenhum, 1 = trava total)
     aim_lock      = true,       -- v9.2: mantém o alvo travado até sair do FOV/morrer
     aim_wallcheck = true,       -- v9.2: não mira em quem está atrás de parede
     aim_legit     = false,      -- v9.2: modo legit (limita ganho, jitter, atraso de reação)
@@ -720,7 +720,7 @@ local function get_aim_target()
     -- alvo travado: só reavalia ele (barato e não troca de alvo no meio da luta)
     if cfg.aim_lock and Aim.locked then
         local sp, pos, base, char, d = aim_candidate(Aim.locked, center, lp_team)
-        if sp and d < cfg.aim_fov * 1.25 and aim_wall_clear(char, pos) then
+        if sp and d < cfg.aim_fov * 1.6 and aim_wall_clear(char, pos) then
             return Aim.locked, sp, pos, base
         end
         Aim.locked = nil
@@ -2778,7 +2778,7 @@ do
     reg(dbtn, "BackgroundColor3")
     reg(mi("UIStroke", {Color=cfg.ui_accent, Thickness=1}, dbtn), "Color")
 
-    -- v9.8: animação de saída ("BYE BYE"), usada pelo DESTRUCT
+    -- v9.7: animação de saída ("BYE BYE"), usada pelo DESTRUCT
     local function play_bye_then(after)
         local bye_gui = Instance.new("ScreenGui")
         bye_gui.Name = GUI_NAME.."_bye"
@@ -3484,9 +3484,11 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
                 local dist  = delta.Magnitude
 
                 if dist > 0.35 then
-                    -- ganho: longe = suavidade; perto = sobe até travar (grude)
-                    local t_norm = math.clamp(dist / cfg.aim_fov, 0, 1)
-                    local gain   = cfg.aim_smooth + (1 - cfg.aim_smooth) * cfg.aim_stick * (1 - t_norm)^2
+                    -- ganho: piso nunca deixa "solto" mesmo longe; perto do alvo a curva sobe rápido e trava
+                    local t_norm      = math.clamp(dist / cfg.aim_fov, 0, 1)
+                    local stick_curve = (1 - t_norm) ^ 1.6               -- cai mais devagar que ^2 -> grude começa antes, não só colado no centro
+                    local base_gain   = math.max(cfg.aim_smooth, 0.55)   -- piso: nunca fica frouxo mesmo com slider baixo
+                    local gain        = base_gain + (1 - base_gain) * cfg.aim_stick * stick_curve
                     if cfg.aim_legit then gain = math.min(gain, 0.35) end
                     -- normaliza por frame-rate (60fps = referência)
                     local alpha = 1 - (1 - math.clamp(gain, 0, 0.999)) ^ (dt * 60)
@@ -3495,6 +3497,11 @@ RunService:BindToRenderStep(LOOP_NAME, Enum.RenderPriority.Last.Value + 2, funct
                     if cfg.aim_legit then
                         sx = sx + (math.random() - 0.5) * 0.9
                         sy = sy + (math.random() - 0.5) * 0.9
+                    end
+
+                    -- trava dura: já em cima do alvo, cola de vez (zero drift/orbit residual)
+                    if dist < 2.5 and not cfg.aim_legit then
+                        sx, sy = delta.X, delta.Y
                     end
 
                     -- acumula fração: mousemoverel só move inteiros, sem isso perto do alvo trava "solto"
