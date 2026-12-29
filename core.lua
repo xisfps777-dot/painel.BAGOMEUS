@@ -1,4 +1,5 @@
--- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.7
+-- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.9
+-- v9.9: aba Aimbot > lista de jogadores pra ignorar (fogo amigo manual, pra jogo sem time)
 -- v9.6: fundo 100% fixo — código de troca (ID/link/arquivo) removido; só a visibilidade é ajustável
 -- v9.5: fundo fixo (sem seletor); só a visibilidade é ajustável
 -- v9.4: renomeado para BAGOMEUS + cor padrão rosa shock (#FC0FC0)
@@ -101,6 +102,7 @@ local cfg = {
     aim_wallcheck = true,       -- v9.2: não mira em quem está atrás de parede
     aim_legit     = false,      -- v9.2: modo legit (limita ganho, jitter, atraso de reação)
     aim_teamcheck = false,
+    aim_ignore    = {},         -- v9.9: [UserId]=true -> aimbot nunca mira nesse jogador (fogo amigo manual, sem time)
     aim_key       = Enum.UserInputType.MouseButton2,
     aim_is_key    = false,
     cam_fov       = 70,
@@ -699,6 +701,7 @@ end
 
 local function aim_candidate(pl, center, lp_team)
     if pl == lp then return nil end
+    if cfg.aim_ignore[pl.UserId] then return nil end
     if cfg.aim_teamcheck and pl.Team == lp_team and pl.Team ~= nil then return nil end
     local char = pl.Character
     if not char then return nil end
@@ -2019,7 +2022,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v9.7")
+    info_row(p, "Versão GUI", "v9.9")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
@@ -2172,6 +2175,84 @@ do
     end)
     make_toggle(p, "Checar parede (não mira através)", true, function(v) cfg.aim_wallcheck=v end)
     make_toggle(p, "Modo legit (menos grude, jitter, reação)", false, function(v) cfg.aim_legit=v end)
+
+    sec(p, "IGNORAR JOGADORES (fogo amigo manual — jogo sem time)")
+    local ignore_hint = mi("TextLabel", {
+        Size=UDim2.new(1,0,0,16), BackgroundTransparency=1,
+        Text="liga pra NUNCA mirar nesse jogador", TextColor3=cfg.ui_sub,
+        TextSize=10, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+    }, p)
+    reg(ignore_hint, "TextColor3")
+
+    local ignore_list = mi("Frame", {
+        Size=UDim2.new(1,0,0,0), AutomaticSize=Enum.AutomaticSize.Y,
+        BackgroundTransparency=1,
+    }, p)
+    mi("UIListLayout", {Padding=UDim.new(0,6), SortOrder=Enum.SortOrder.LayoutOrder}, ignore_list)
+
+    local ignore_rows = {} -- [UserId] = row Frame
+
+    local function make_ignore_row(pl)
+        if ignore_rows[pl.UserId] then return end
+
+        local row = mi("Frame", {
+            Size=UDim2.new(1,0,0,32),
+            BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
+        }, ignore_list)
+        mi("UICorner", {CornerRadius=UDim.new(0,6)}, row)
+        mi("TextLabel", {
+            Size=UDim2.new(1,-54,1,0), Position=UDim2.new(0,10,0,0),
+            BackgroundTransparency=1, Text=pl.Name, TextColor3=cfg.ui_text,
+            TextSize=12, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+        }, row)
+        local track = mi("Frame", {
+            Size=UDim2.new(0,38,0,20), Position=UDim2.new(1,-48,0.5,-10),
+            BackgroundColor3=Color3.fromRGB(40,40,40), BorderSizePixel=0,
+        }, row)
+        mi("UICorner", {CornerRadius=UDim.new(1,0)}, track)
+        local knob = mi("Frame", {
+            Size=UDim2.new(0,16,0,16), Position=UDim2.new(0,2,0.5,-8),
+            BackgroundColor3=Color3.fromRGB(150,150,150), BorderSizePixel=0,
+        }, track)
+        mi("UICorner", {CornerRadius=UDim.new(1,0)}, knob)
+
+        local state = cfg.aim_ignore[pl.UserId] == true
+        local function refresh()
+            tw(track, {BackgroundColor3=state and cfg.ui_accent or Color3.fromRGB(40,40,40)}, 0.15)
+            tw(knob, {
+                Position=state and UDim2.new(1,-18,0.5,-8) or UDim2.new(0,2,0.5,-8),
+                BackgroundColor3=state and Color3.new(1,1,1) or Color3.fromRGB(150,150,150),
+            }, 0.15)
+        end
+        refresh()
+        row.InputBegan:Connect(function(inp)
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+                state = not state
+                refresh()
+                if state then
+                    cfg.aim_ignore[pl.UserId] = true
+                    if Aim.locked == pl then Aim.locked = nil end
+                else
+                    cfg.aim_ignore[pl.UserId] = nil
+                end
+            end
+        end)
+
+        ignore_rows[pl.UserId] = row
+    end
+
+    local function remove_ignore_row(pl)
+        local row = ignore_rows[pl.UserId]
+        if row then row:Destroy() end
+        ignore_rows[pl.UserId] = nil
+        cfg.aim_ignore[pl.UserId] = nil
+    end
+
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl ~= lp then make_ignore_row(pl) end
+    end
+    conn("aim_ignore_join",  Players.PlayerAdded:Connect(function(pl) if pl ~= lp then make_ignore_row(pl) end end))
+    conn("aim_ignore_leave", Players.PlayerRemoving:Connect(remove_ignore_row))
 
     sec(p, "FOV CIRCLE")
     make_toggle(p, "Estilo em 4 arcos (desligado = círculo único)", true, function(v)
