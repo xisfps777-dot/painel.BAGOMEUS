@@ -1,4 +1,5 @@
--- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v10.3
+-- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v10.4
+-- v10.4: Teleporte livre agora deixa escolher CTRL ou ALT como tecla modificadora
 -- v10.3: Ferramentas > CTRL+clique teleporta pro ponto do mapa sob o mouse (raycast via câmera, alcance ajustável)
 -- v10.2: Ferramentas > TELEPORTE — lista de jogadores com botão TP, atualizada ao vivo; aviso quando não há ninguém no server
 -- v10.1: Chams não some mais em jogo com StreamingEnabled (força StreamingMinRadius/TargetRadius enquanto ligado)
@@ -161,6 +162,7 @@ local cfg = {
     -- v10.3: CTRL + clique esquerdo teleporta pro ponto do mapa embaixo do mouse
     ctrl_tp_enabled = false,
     ctrl_tp_range   = 2000,
+    ctrl_tp_mod     = "Ctrl",   -- v10.4: "Ctrl" | "Alt" -> qual tecla segura pra ativar o teleporte
 }
 
 -- ── TEMA ─────────────────────────────────────────────────────
@@ -2068,7 +2070,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v10.3")
+    info_row(p, "Versão GUI", "v10.4")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
@@ -2711,10 +2713,46 @@ do
     conn("tp_join",  Players.PlayerAdded:Connect(function(pl) if pl ~= lp then make_tp_row(pl) end end))
     conn("tp_leave", Players.PlayerRemoving:Connect(remove_tp_row))
 
-    sec(p, "TELEPORTE LIVRE (CTRL + CLIQUE)")
-    make_toggle(p, "Segura CTRL e clica pra teleportar pro chão/parede", false, function(v)
+    sec(p, "TELEPORTE LIVRE (segurar tecla + clique)")
+    make_toggle(p, "Ativar teleporte por clique", false, function(v)
         cfg.ctrl_tp_enabled = v
     end)
+
+    local TP_MODS = { {label="CTRL", val="Ctrl"}, {label="ALT", val="Alt"} }
+    local tp_mod_btns = {}
+    local function select_tp_mod(m)
+        cfg.ctrl_tp_mod = m.val
+        for _, mb in ipairs(tp_mod_btns) do
+            local active = mb.m == m
+            tw(mb.btn, {
+                BackgroundColor3 = active and cfg.ui_accent or Color3.fromRGB(25,25,25),
+                BackgroundTransparency = active and 0.1 or 0,
+            }, 0.12)
+        end
+    end
+    theme_fns[#theme_fns+1] = function()
+        for _, mb in ipairs(tp_mod_btns) do
+            if mb.m.val == cfg.ctrl_tp_mod then mb.btn.BackgroundColor3 = cfg.ui_accent end
+        end
+    end
+    local tp_mod_grid = mi("Frame", { Size=UDim2.new(1,0,0,32), BackgroundTransparency=1 }, p)
+    mi("UIGridLayout", {
+        CellSize=UDim2.new(0.5,-4,0,32),
+        CellPadding=UDim2.new(0,8,0,4),
+        SortOrder=Enum.SortOrder.LayoutOrder,
+    }, tp_mod_grid)
+    for i, m in ipairs(TP_MODS) do
+        local btn = mi("TextButton", {
+            LayoutOrder=i, BackgroundColor3=Color3.fromRGB(25,25,25), BorderSizePixel=0,
+            Text=m.label, TextColor3=cfg.ui_text,
+            TextSize=12, Font=Enum.Font.GothamBold, AutoButtonColor=false,
+        }, tp_mod_grid)
+        mi("UICorner", {CornerRadius=UDim.new(0,6)}, btn)
+        tp_mod_btns[#tp_mod_btns+1] = {btn=btn, m=m}
+        btn.MouseButton1Click:Connect(function() select_tp_mod(m) end)
+    end
+    select_tp_mod(TP_MODS[1])
+
     make_slider(p, "Alcance máximo", 100, 5000, cfg.ctrl_tp_range, "%d studs", function(v)
         cfg.ctrl_tp_range = v
     end)
@@ -3349,6 +3387,17 @@ end))
 local ctrl_tp_params = RaycastParams.new()
 ctrl_tp_params.FilterType = Enum.RaycastFilterType.Exclude
 
+local CTRL_TP_MOD_KEYS = {
+    Ctrl = {Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl},
+    Alt  = {Enum.KeyCode.LeftAlt,     Enum.KeyCode.RightAlt},
+}
+local function ctrl_tp_mod_down()
+    for _, kc in ipairs(CTRL_TP_MOD_KEYS[cfg.ctrl_tp_mod] or CTRL_TP_MOD_KEYS.Ctrl) do
+        if UserInputService:IsKeyDown(kc) then return true end
+    end
+    return false
+end
+
 local function ctrl_click_teleport(input_pos)
     local char = lp.Character
     local root = char and get_root(char)
@@ -3367,7 +3416,7 @@ conn("ctrl_tp", UserInputService.InputBegan:Connect(function(inp, gpe)
     if not cfg.ctrl_tp_enabled then return end
     if inp.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
     if gpe then return end -- clique foi em cima do painel/GUI, não no mundo -> ignora
-    if not (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)) then return end
+    if not ctrl_tp_mod_down() then return end
     ctrl_click_teleport(UserInputService:GetMouseLocation())
 end))
 
