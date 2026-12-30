@@ -1,4 +1,6 @@
--- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v9.9
+-- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v10.1
+-- v10.1: Chams não some mais em jogo com StreamingEnabled (força StreamingMinRadius/TargetRadius enquanto ligado)
+-- v10.0: Chams > cor pra amigos da Roblox (assíncrono, cacheado); Ferramentas > escala do painel (UIScale 70-130%)
 -- v9.9: aba Aimbot > lista de jogadores pra ignorar (fogo amigo manual, pra jogo sem time)
 -- v9.6: fundo 100% fixo — código de troca (ID/link/arquivo) removido; só a visibilidade é ajustável
 -- v9.5: fundo fixo (sem seletor); só a visibilidade é ajustável
@@ -125,6 +127,8 @@ local cfg = {
     chams_rb_speed     = 0.25,
     chams_team_check   = false,
     chams_enemies_only = false,
+    chams_friend_check = false,                      -- v9.9: colore amigos da Roblox de verde (ignora time)
+    chams_friend_color = Color3.fromRGB(60,220,90),
     -- v8.7: Radar
     radar_enabled    = false,
     radar_size       = 180,
@@ -751,12 +755,14 @@ local Chams = {
     on      = false,
     hl      = {},
     ally    = {},
+    friend  = {},  -- [pl] = true/false, resolvido assíncrono (IsFriendsWith yielda)
     pconns  = {},
     gconns  = {},
     folder  = nil,
     rb_conn = nil,
     loop_id = 0,
 }
+
 
 local function chams_folder()
     local f = Chams.folder
@@ -778,9 +784,13 @@ local function chams_is_ally(pl)
 end
 
 local function chams_style(pl, h)
-    local ally = cfg.chams_team_check and chams_is_ally(pl)
+    local ally  = cfg.chams_team_check and chams_is_ally(pl)
+    local friend = cfg.chams_friend_check and Chams.friend[pl] == true
     Chams.ally[pl] = ally
-    if ally then
+    if friend then
+        h.FillColor    = cfg.chams_friend_color
+        h.OutlineColor = cfg.chams_friend_color
+    elseif ally then
         h.FillColor    = cfg.chams_ally
         h.OutlineColor = cfg.chams_ally
     elseif not cfg.chams_rainbow then
@@ -809,6 +819,18 @@ local function chams_apply(pl)
     h.Adornee = char
     h.Enabled = true
     chams_style(pl, h)
+end
+
+-- IsFriendsWith faz uma request e pode yieldar/throttlear -> roda em thread separada e guarda em cache.
+-- enquanto não resolve, trata como "não é amigo" (não atrapalha a cor atual).
+local function chams_check_friend_async(pl)
+    if Chams.friend[pl] ~= nil then return end
+    Chams.friend[pl] = false
+    task.spawn(function()
+        local ok, res = pcall(function() return lp:IsFriendsWith(pl.UserId) end)
+        Chams.friend[pl] = ok and res or false
+        if cfg.chams_friend_check and Chams.on then chams_apply(pl) end
+    end)
 end
 
 local function chams_restyle_all()
@@ -891,6 +913,7 @@ local function chams_hook(pl)
         end),
         pl:GetPropertyChangedSignal("Team"):Connect(function() chams_apply(pl) end),
     }
+    chams_check_friend_async(pl)
     chams_apply(pl)
 end
 
@@ -927,6 +950,8 @@ local function chams_sync_rainbow()
     end
 end
 
+local chams_stream_min, chams_stream_target -- valores originais do workspace, pra restaurar no disable
+
 local function chams_disable()
     Chams.on = false
     Chams.loop_id += 1
@@ -937,11 +962,27 @@ local function chams_disable()
     table.clear(Chams.ally)
     chams_sync_rainbow()
     if Chams.folder then pcall(function() Chams.folder:Destroy() end); Chams.folder = nil end
+    pcall(function()
+        if chams_stream_min    then workspace.StreamingMinRadius    = chams_stream_min end
+        if chams_stream_target then workspace.StreamingTargetRadius = chams_stream_target end
+    end)
 end
 
 local function chams_enable()
     if Chams.on then return end
     Chams.on = true
+
+    -- jogo com StreamingEnabled descarrega as partes de char longe -> Highlight fica sem o que
+    -- desenhar e "some" piscando. forçando o raio de stream lá em cima, as partes nunca saem.
+    pcall(function()
+        if workspace.StreamingEnabled then
+            chams_stream_min    = workspace.StreamingMinRadius
+            chams_stream_target = workspace.StreamingTargetRadius
+            workspace.StreamingMinRadius    = 1e8
+            workspace.StreamingTargetRadius = 1e8
+        end
+    end)
+
     for _, pl in ipairs(Players:GetPlayers()) do chams_hook(pl) end
     Chams.gconns[#Chams.gconns+1] = Players.PlayerAdded:Connect(chams_hook)
     Chams.gconns[#Chams.gconns+1] = Players.PlayerRemoving:Connect(chams_unhook)
@@ -2022,7 +2063,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v9.9")
+    info_row(p, "Versão GUI", "v10.1")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
@@ -2130,6 +2171,14 @@ do
     end)
     make_rgb_picker(p, "Cor dos aliados", cfg.chams_ally, function(c)
         cfg.chams_ally = c; chams_restyle_all()
+    end)
+
+    sec(p, "AMIZADES")
+    make_toggle(p, "Colorir amigos da Roblox (ignora time)", false, function(v)
+        cfg.chams_friend_check = v; chams_refresh_all()
+    end)
+    make_rgb_picker(p, "Cor dos amigos", cfg.chams_friend_color, function(c)
+        cfg.chams_friend_color = c; chams_restyle_all()
     end)
 
     sec(p, "PREENCHIMENTO")
@@ -2827,6 +2876,18 @@ do
     end)
 
     refresh_bars()
+
+    -- ── TAMANHO DO PAINEL ────────────────────────────────────────
+    sec(p, "TAMANHO DO PAINEL")
+    local panel_scale = main:FindFirstChildOfClass("UIScale")
+    if not panel_scale then
+        panel_scale = Instance.new("UIScale")
+        panel_scale.Scale = 1
+        panel_scale.Parent = main
+    end
+    make_slider(p, "Escala do painel", 70, 130, math.floor(panel_scale.Scale*100 + 0.5), "%d%%", function(v)
+        panel_scale.Scale = v / 100
+    end)
 
     -- ── PLANO DE FUNDO ─────────────────────────────────────────
     sec(p, "PLANO DE FUNDO")
