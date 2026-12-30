@@ -1,5 +1,5 @@
 -- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v10.2
--- v10.2: Ferramentas > TELEPORTE — lista de jogadores com botão TP, atualizada ao vivo
+-- v10.2: Ferramentas > TELEPORTE — lista de jogadores com botão TP, atualizada ao vivo; aviso quando não há ninguém no server
 -- v10.1: Chams não some mais em jogo com StreamingEnabled (força StreamingMinRadius/TargetRadius enquanto ligado)
 -- v10.0: Chams > cor pra amigos da Roblox (assíncrono, cacheado); Ferramentas > escala do painel (UIScale 70-130%)
 -- v9.9: aba Aimbot > lista de jogadores pra ignorar (fogo amigo manual, pra jogo sem time)
@@ -2655,6 +2655,17 @@ do
     mi("UIListLayout", {Padding=UDim.new(0,6), SortOrder=Enum.SortOrder.LayoutOrder}, tp_list)
 
     local tp_rows = {} -- [UserId] = row Frame
+    local tp_empty = mi("TextLabel", {
+        Size=UDim2.new(1,0,0,32), BackgroundTransparency=1,
+        Text="nenhum outro jogador no servidor agora", TextColor3=cfg.ui_sub,
+        TextSize=11, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+    }, tp_list)
+    reg(tp_empty, "TextColor3")
+
+    local function tp_refresh_empty()
+        tp_empty.Visible = next(tp_rows) == nil
+    end
+    tp_refresh_empty()
 
     local function make_tp_row(pl)
         if tp_rows[pl.UserId] then return end
@@ -2680,12 +2691,14 @@ do
         btn.MouseButton1Click:Connect(function() teleport_to(pl) end)
 
         tp_rows[pl.UserId] = row
+        tp_refresh_empty()
     end
 
     local function remove_tp_row(pl)
         local row = tp_rows[pl.UserId]
         if row then row:Destroy() end
         tp_rows[pl.UserId] = nil
+        tp_refresh_empty()
     end
 
     for _, pl in ipairs(Players:GetPlayers()) do
