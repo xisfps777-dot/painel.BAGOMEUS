@@ -1,4 +1,5 @@
--- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v10.2
+-- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v10.3
+-- v10.3: Ferramentas > CTRL+clique teleporta pro ponto do mapa sob o mouse (raycast via câmera, alcance ajustável)
 -- v10.2: Ferramentas > TELEPORTE — lista de jogadores com botão TP, atualizada ao vivo; aviso quando não há ninguém no server
 -- v10.1: Chams não some mais em jogo com StreamingEnabled (força StreamingMinRadius/TargetRadius enquanto ligado)
 -- v10.0: Chams > cor pra amigos da Roblox (assíncrono, cacheado); Ferramentas > escala do painel (UIScale 70-130%)
@@ -157,6 +158,9 @@ local cfg = {
     aim_toggle_keys = { Enum.KeyCode.F },
     -- v8.9: indicador ON/OFF na tela ao usar a tecla de toggle do aimbot
     aim_toggle_hud  = true,
+    -- v10.3: CTRL + clique esquerdo teleporta pro ponto do mapa embaixo do mouse
+    ctrl_tp_enabled = false,
+    ctrl_tp_range   = 2000,
 }
 
 -- ── TEMA ─────────────────────────────────────────────────────
@@ -2064,7 +2068,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v10.2")
+    info_row(p, "Versão GUI", "v10.3")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
@@ -2707,6 +2711,14 @@ do
     conn("tp_join",  Players.PlayerAdded:Connect(function(pl) if pl ~= lp then make_tp_row(pl) end end))
     conn("tp_leave", Players.PlayerRemoving:Connect(remove_tp_row))
 
+    sec(p, "TELEPORTE LIVRE (CTRL + CLIQUE)")
+    make_toggle(p, "Segura CTRL e clica pra teleportar pro chão/parede", false, function(v)
+        cfg.ctrl_tp_enabled = v
+    end)
+    make_slider(p, "Alcance máximo", 100, 5000, cfg.ctrl_tp_range, "%d studs", function(v)
+        cfg.ctrl_tp_range = v
+    end)
+
     local cnt, last_t = 0, tick()
     conn("fps_hb", RunService.Heartbeat:Connect(function()
         cnt += 1
@@ -3329,6 +3341,34 @@ conn("aim_toggle_key", UserInputService.InputBegan:Connect(function(inp)
     for _, kc in ipairs(cfg.aim_toggle_keys) do
         if inp.KeyCode == kc then try_aim_toggle(); break end
     end
+end))
+
+-- ── v10.3: CTRL + CLIQUE PRA TELEPORTAR ────────────────────────
+-- segura CTRL e clica com o botão esquerdo em qualquer lugar do mapa -> teleporta pra lá.
+-- usa a camera atual pra montar o raio (funciona em qualquer câmera: 1ª pessoa, 3ª pessoa, shiftlock).
+local ctrl_tp_params = RaycastParams.new()
+ctrl_tp_params.FilterType = Enum.RaycastFilterType.Exclude
+
+local function ctrl_click_teleport(input_pos)
+    local char = lp.Character
+    local root = char and get_root(char)
+    if not root then return end
+
+    ctrl_tp_params.FilterDescendantsInstances = {char}
+
+    local ray = cam:ViewportPointToRay(input_pos.X, input_pos.Y)
+    local hit = workspace:Raycast(ray.Origin, ray.Direction * cfg.ctrl_tp_range, ctrl_tp_params)
+    if not hit then return end
+
+    root.CFrame = CFrame.new(hit.Position + Vector3.new(0, 3, 0))
+end
+
+conn("ctrl_tp", UserInputService.InputBegan:Connect(function(inp, gpe)
+    if not cfg.ctrl_tp_enabled then return end
+    if inp.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+    if gpe then return end -- clique foi em cima do painel/GUI, não no mundo -> ignora
+    if not (UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) or UserInputService:IsKeyDown(Enum.KeyCode.RightControl)) then return end
+    ctrl_click_teleport(UserInputService:GetMouseLocation())
 end))
 
 local STEP_NAME = "tc_"..CONN_TAG
