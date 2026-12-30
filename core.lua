@@ -1,4 +1,5 @@
--- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v10.1
+-- bagomeus/core.lua | LuaU | Roblox | Solara | Windows 11 | v10.2
+-- v10.2: Ferramentas > TELEPORTE — lista de jogadores com botão TP, atualizada ao vivo
 -- v10.1: Chams não some mais em jogo com StreamingEnabled (força StreamingMinRadius/TargetRadius enquanto ligado)
 -- v10.0: Chams > cor pra amigos da Roblox (assíncrono, cacheado); Ferramentas > escala do painel (UIScale 70-130%)
 -- v9.9: aba Aimbot > lista de jogadores pra ignorar (fogo amigo manual, pra jogo sem time)
@@ -2063,7 +2064,7 @@ do
         }, row)
     end
     info_row(p, "Executor", "Solara")
-    info_row(p, "Versão GUI", "v10.1")
+    info_row(p, "Versão GUI", "v10.2")
     info_row(p, "PlaceId", tostring(game.PlaceId))
     info_row(p, "Jogador", lp.Name)
     local function tgl_keys_str()
@@ -2626,6 +2627,72 @@ do
 
     local fps_big  = perf_card(p, "FPS em tempo real")
     local ping_big = perf_card(p, "Ping (ms)")
+
+    sec(p, "TELEPORTE")
+    local tp_hint = mi("TextLabel", {
+        Size=UDim2.new(1,0,0,16), BackgroundTransparency=1,
+        Text="clica num jogador pra teleportar até ele", TextColor3=cfg.ui_sub,
+        TextSize=10, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+    }, p)
+    reg(tp_hint, "TextColor3")
+
+    local function teleport_to(pl)
+        local my_char = lp.Character
+        local target_char = pl.Character
+        if not my_char or not target_char then return end
+        local my_root = get_root(my_char)
+        local target_root = get_root(target_char)
+        local target_hum = get_hum(target_char)
+        if not my_root or not target_root then return end
+        if not char_is_alive(target_char, target_hum) then return end
+        my_root.CFrame = target_root.CFrame * CFrame.new(0, 0, 4) -- 4 studs na frente, evita atravessar
+    end
+
+    local tp_list = mi("Frame", {
+        Size=UDim2.new(1,0,0,0), AutomaticSize=Enum.AutomaticSize.Y,
+        BackgroundTransparency=1,
+    }, p)
+    mi("UIListLayout", {Padding=UDim.new(0,6), SortOrder=Enum.SortOrder.LayoutOrder}, tp_list)
+
+    local tp_rows = {} -- [UserId] = row Frame
+
+    local function make_tp_row(pl)
+        if tp_rows[pl.UserId] then return end
+
+        local row = mi("Frame", {
+            Size=UDim2.new(1,0,0,32),
+            BackgroundColor3=Color3.fromRGB(20,20,20), BorderSizePixel=0,
+        }, tp_list)
+        mi("UICorner", {CornerRadius=UDim.new(0,6)}, row)
+        mi("TextLabel", {
+            Size=UDim2.new(1,-66,1,0), Position=UDim2.new(0,10,0,0),
+            BackgroundTransparency=1, Text=pl.Name, TextColor3=cfg.ui_text,
+            TextSize=12, Font=Enum.Font.Gotham, TextXAlignment=Enum.TextXAlignment.Left,
+        }, row)
+        local btn = mi("TextButton", {
+            Size=UDim2.new(0,56,0,22), Position=UDim2.new(1,-62,0.5,-11),
+            BackgroundColor3=cfg.ui_accent, BorderSizePixel=0,
+            Text="TP", Font=Enum.Font.GothamBold, TextSize=11,
+            TextColor3=Color3.fromRGB(20,4,16), AutoButtonColor=true,
+        }, row)
+        reg(btn, "BackgroundColor3")
+        mi("UICorner", {CornerRadius=UDim.new(0,6)}, btn)
+        btn.MouseButton1Click:Connect(function() teleport_to(pl) end)
+
+        tp_rows[pl.UserId] = row
+    end
+
+    local function remove_tp_row(pl)
+        local row = tp_rows[pl.UserId]
+        if row then row:Destroy() end
+        tp_rows[pl.UserId] = nil
+    end
+
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl ~= lp then make_tp_row(pl) end
+    end
+    conn("tp_join",  Players.PlayerAdded:Connect(function(pl) if pl ~= lp then make_tp_row(pl) end end))
+    conn("tp_leave", Players.PlayerRemoving:Connect(remove_tp_row))
 
     local cnt, last_t = 0, tick()
     conn("fps_hb", RunService.Heartbeat:Connect(function()
